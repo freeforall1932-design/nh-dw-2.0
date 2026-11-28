@@ -305,7 +305,17 @@ async function exportBackup(button: HTMLButtonElement): Promise<void> {
     button.disabled = true;
     try {
         const history = await readHistory();
-        const payload = buildTransferPayload(state, history);
+        // Library section (phase 4b): watches + visited log, read by the
+        // worker so the snapshot is consistent. An older worker or a
+        // missed reply just means the backup has no library section.
+        let library: any = undefined;
+        try {
+            const libraryResponse = await send({ action: "libraryBackupData" });
+            if (libraryResponse && libraryResponse.result === "success" && libraryResponse.library) {
+                library = libraryResponse.library;
+            }
+        } catch (_) { /* the backup stays valid without it */ }
+        const payload = buildTransferPayload(state, history, new Date(), library);
         const text = serializeTransfer(payload);
         // A blob URL plus a plain <a download> click: the panel is a document,
         // so this needs no permission and never passes through the download
@@ -318,7 +328,11 @@ async function exportBackup(button: HTMLButtonElement): Promise<void> {
         link.click();
         link.remove();
         setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) { /* already gone */ } }, 30000);
-        showNotice("Exported " + payload.bookmarkCount + " bookmarks and " + payload.historyCount + " history records.");
+        let libraryNotice = "";
+        if (payload.library) {
+            libraryNotice = ", " + payload.library.watches.length + " watches and " + payload.library.visits.length + " visited titles";
+        }
+        showNotice("Exported " + payload.bookmarkCount + " bookmarks and " + payload.historyCount + " history records" + libraryNotice + ".");
     } catch (_) {
         showNotice("Could not build the backup file.", true);
     } finally {
@@ -370,9 +384,25 @@ async function importBackup(input: HTMLInputElement): Promise<void> {
         await send({ action: "historyImport", history: mergedHistory });
     }
     const addedBookmarks = Math.max(0, state.items.length - beforeBookmarks);
+    // Library section restore (phase 4b): union merge in the worker — local
+    // wins, never deletes. Fail-soft: an older worker just means the backup's
+    // library data was not restored.
+    let libraryNotice = "";
+    if (parsed.library && (parsed.library.watches.length > 0 || parsed.library.visits.length > 0)) {
+        try {
+            const restoreResponse = await send({ action: "libraryRestoreData", library: parsed.library });
+            if (restoreResponse && restoreResponse.result === "success") {
+                libraryNotice = ", " + restoreResponse.watchesAdded + " watch(es) and " + restoreResponse.visitsAdded + " visited title(s) added";
+            } else {
+                libraryNotice = "; the library section (watches, visited log) was not restored";
+            }
+        } catch (_) {
+            libraryNotice = "; the library section (watches, visited log) was not restored";
+        }
+    }
     showNotice("Import done: added " + addedBookmarks + " bookmark" + (addedBookmarks === 1 ? "" : "s") +
         " and " + addedHistory + " history record" + (addedHistory === 1 ? "" : "s") +
-        ". Rows already here were kept unchanged.");
+        libraryNotice + ". Rows already here were kept unchanged.");
 }
 
 async function downloadSelection(): Promise<void> {

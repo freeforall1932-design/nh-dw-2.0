@@ -42,7 +42,8 @@ import { rememberFailedGalleries, forgetFailedGalleries, readPendingFailuresSett
 // panel both mutate it. It OUTLIVES the offscreen job queue, which is
 // memory-only; bookmark rows feed the download pipeline, they never replace it.
 import { handleBookmarkMessage, markBookmarksDownloaded, markBookmarksFailed, markBookmarksDownloading } from "./bookmarkService";
-import { recordVisit, visitInputFromRequest } from "../utils/visitedLog";
+import { importVisits, listAllVisits, recordVisit, sanitizeVisitEntry, visitInputFromRequest, visitsToImport } from "../utils/visitedLog";
+import { mergeImportedWatches, sanitizeWatchList, WATCHES_STORAGE } from "../library/watches";
 var JSZip = require("jszip");
 
 // Folder-naming guard: re-asserts the filename/folder structure we request
@@ -1362,6 +1363,65 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
         recordVisit(visitInput)
             .then((entry) => sendResponse({ result: "success", visitCount: entry.visitCount }))
             .catch(() => sendResponse({ result: "error", error: "could not store the visit" }));
+        return true;
+    }
+    if (request && request.action === "libraryBackupData" &&
+        _sender && _sender.id === chrome.runtime.id) {
+        // Item 52 backup, library section (phase 4b): the worker reads the
+        // stores it owns — watches (chrome.storage) and the visited log
+        // (IndexedDB) — so an export is one consistent snapshot.
+        (async () => {
+            const watches = await new Promise<any[]>((resolve) => {
+                try {
+                    chrome.storage.local.get({ [WATCHES_STORAGE]: [] }, (elems: any) => {
+                        resolve(sanitizeWatchList(elems && elems[WATCHES_STORAGE]));
+                    });
+                } catch (_) {
+                    resolve([]);
+                }
+            });
+            let visits: any[] = [];
+            try {
+                visits = await listAllVisits();
+            } catch (_) { /* an unreadable log exports as empty, never fails the backup */ }
+            sendResponse({ result: "success", library: { watches, visits } });
+        })();
+        return true;
+    }
+    if (request && request.action === "libraryRestoreData" &&
+        _sender && _sender.id === chrome.runtime.id) {
+        // Union restore (local wins, never deletes) for the library section.
+        const library = request.library && typeof request.library === "object" ? request.library : {};
+        const importedWatches = sanitizeWatchList(library.watches);
+        const importedVisits = (Array.isArray(library.visits) ? library.visits : [])
+            .map((raw: any) => sanitizeVisitEntry(raw))
+            .filter((entry: any) => entry !== null);
+        (async () => {
+            const localWatches = await new Promise<any[]>((resolve) => {
+                try {
+                    chrome.storage.local.get({ [WATCHES_STORAGE]: [] }, (elems: any) => {
+                        resolve(sanitizeWatchList(elems && elems[WATCHES_STORAGE]));
+                    });
+                } catch (_) {
+                    resolve([]);
+                }
+            });
+            const mergedWatches = mergeImportedWatches(localWatches, importedWatches);
+            try {
+                chrome.storage.local.set({ [WATCHES_STORAGE]: mergedWatches.watches }, () => { /* saved */ });
+            } catch (_) { /* session-only */ }
+            let visitsAdded = 0;
+            try {
+                const localVisits = await listAllVisits();
+                const toImport = visitsToImport(localVisits, importedVisits);
+                visitsAdded = await importVisits(toImport);
+            } catch (_) { /* an unreadable log imports nothing, never fails the restore */ }
+            sendResponse({
+                result: "success",
+                watchesAdded: mergedWatches.added,
+                visitsAdded,
+            });
+        })();
         return true;
     }
     if (handleBookmarkMessage(request, sendResponse)) {

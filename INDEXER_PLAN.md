@@ -1,18 +1,24 @@
 # Offline index + library tab plan
 
 **Recorded:** 2026-11-26 (session `arena/1af576b7-nh-dw-2-0`, branched from `f5be2ec`).
-**Status:** **Phases 1–3, 3b and 4 landed** (same session): Phase 1 —
+**Status:** **Phases 1–4 plus 4b landed** (same session): Phase 1 —
 `library.html` rail + importer + dummy-data mode (23 tests); Phase 2 —
 `tools/indexer/` API v2 walker (Route A, resumable, offline-checked, 11
 checks incl. a round-trip through the real importer), `.gitignore` for index
 outputs; Phase 3 — send-to-queue (chunked, §8.9), visited log (IndexedDB),
 `unlimitedStorage` (§8.1); Phase 3b — the §8.8 OPFS thumb cache with an LRU
 cap and a choosable source mode (cached-first / live-only); Phase 4 —
-watches (§6, API-driven sequential refresh with early-stop) + the §7
-save-as bypass toggle. 950 Chrome suite green. **Phase 4b next:** the FS
-Access data root and download-destination settings (§7.1/§7.3). Phases 5–6
-not started. This doc captures the design agreed in discussion so a future
-session does not re-derive it.
+watches (§6, API-driven sequential refresh with early-stop) + the §7.2
+save-as bypass; Phase 4b — the §7.1 FS Access data root (choose / re-grant /
+clear, OPFS migration, libraryStore + thumbCache routing) and the Item 52
+backup extended with watches + the visited log. 964 Chrome suite green.
+**Deferred to Phase 4c, with reasons:** the §7.3 download-destination
+redirect (writing archives through the handle instead of chrome.downloads
+threads the offscreen/worker download core — a focused change that must
+respect the completion-tracking contract) and the §8.3 dead flag (needs a
+clean 404 classification at the metadata-resolution seam, which today
+swallows errors). Phases 5–6 not started. This doc captures the design
+agreed in discussion so a future session does not re-derive it.
 
 The idea in one line: **an offline, tag-first index of titles that filters
 instantly with no site round-trips, browsed in a full extension tab
@@ -333,10 +339,28 @@ into the phase where it belongs.
   static host permission), so no Route-B harvest plumbing was needed and
   no new permissions either. Storage settings: the §7.2 save-as bypass
   toggle landed (`BYPASS_SAVE_AS_STORAGE` in `downloadControl.ts`, pure
-  `downloadOptionsFor`, saveAs only ever false). **Deferred to Phase 4b:**
-  the FS Access data root + download destination (§7.1/§7.3) and the Item
-  52 backup extension for watches/visited log; the dead-flag (§8.3) moves
-  with them.
+  `downloadOptionsFor`, saveAs only ever false). The §7.1 data root and
+  the backup extension landed next (Phase 4b).
+- **Phase 4b — data root + backup extension. LANDED.** `src/utils/libraryDb.ts`
+  version 3 gains the `handles` store (IndexedDB is the only place a
+  FileSystemDirectoryHandle persists). `src/library/dataRoot.ts`: choose
+  (`showDirectoryPicker({ mode: "readwrite" })` in the tab page) → handle
+  stored → **migration copies OPFS `library/` + `thumbs/` into the root**
+  (counts reported; OPFS leftovers deliberately never deleted); re-grant
+  (Chrome may require it per session) and clear (handle dropped, folder
+  untouched). Resolvers route through the root ONLY while its permission is
+  currently granted — a revoked folder never masquerades as lost data;
+  every resolver falls back to OPFS with a reason. `libraryStore` writes
+  indexes to `<root>/library`, `thumbCache` writes thumbs to `<root>/thumbs`.
+  Settings gains the Data root section (status, choose, re-grant, back to
+  browser storage). Backup (Item 52): the transfer payload carries an
+  OPTIONAL `library` section — `watches` + `visits`, sanitized on build and
+  again at restore; `sanitizeVisitEntry`, `visitsToImport`,
+  `mergeImportedWatches` pin the union rule (local wins, never deletes);
+  worker actions `libraryBackupData` / `libraryRestoreData` own the
+  snapshot; the panel export/import pass it through; older builds ignore
+  the section entirely (backward compatible). Firefox: the data root stays
+  Chromium-only; the Firefox tree keeps OPFS/default storage (§7).
 - **Phase 5 — panel slim-down.** Move queue-full/bookmarks/history/backups
   per §4 after shared renderers are extracted.
 - **Phase 6 — later.** Second sources (hitomi `galleries/<id>.js` metadata is

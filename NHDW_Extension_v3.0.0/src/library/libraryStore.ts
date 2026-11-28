@@ -4,8 +4,15 @@
 // source slug, named by that slug: a re-import replaces the file wholesale
 // (per-source snapshot policy, §2 merge rules).
 //
-// Browser-only module (Origin Private File System). Every failure is a named
-// Error the UI can print in words, per house style.
+// Data root (§7.1, phase 4b): when a folder is chosen AND currently granted,
+// these files live in <root>/library instead of OPFS; without a usable data
+// root everything falls back to OPFS unchanged. All writes go through
+// libraryDirectory(), so the routing decision is made once.
+//
+// Browser-only module (Origin Private File System / File System Access).
+// Every failure is a named Error the UI can print in words, per house style.
+
+import { DATA_ROOT_LIBRARY_DIR, resolveRootDir } from "./dataRoot";
 
 const LIBRARY_DIR = "library";
 
@@ -24,8 +31,10 @@ function fileNameForSite(site: string): string {
 }
 
 async function libraryDirectory(): Promise<FileSystemDirectoryHandle> {
-    const root = await storageRoot();
-    return root.getDirectoryHandle(LIBRARY_DIR, { create: true });
+    const root = await resolveRootDir(DATA_ROOT_LIBRARY_DIR);
+    if (root) return root;
+    const opfs = await storageRoot();
+    return opfs.getDirectoryHandle(LIBRARY_DIR, { create: true });
 }
 
 /** Persist one source's index text. Replaces any previous file for the slug. */

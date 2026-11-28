@@ -121,9 +121,9 @@ describe("thumb cache settings + shared database", () => {
         assert.strictEqual(CACHE_CAP_STORAGE, "libraryThumbCacheMb");
     });
 
-    it("shares one library database with the visited log, version 2", () => {
+    it("shares one library database with the visited log (v3: + handles store)", () => {
         assert.strictEqual(LIBRARY_DB_NAME, "nhdw-library");
-        assert.strictEqual(LIBRARY_DB_VERSION, 2, "thumbs ledger joins the visited store in place");
+        assert.strictEqual(LIBRARY_DB_VERSION, 3, "the data-root handle store joins in place");
         assert.strictEqual(THUMBS_STORE_NAME, "thumbs");
         assert.strictEqual(VISITED_STORE_NAME, "visited");
     });

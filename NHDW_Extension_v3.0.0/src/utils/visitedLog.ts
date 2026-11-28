@@ -91,6 +91,85 @@ function openVisitedDb(): Promise<IDBDatabase> {
     return openLibraryDb();
 }
 
+/**
+ * Validate one imported backup visit row (pure): unusable rows are refused,
+ * missing timestamps are filled in order (given → other timestamp → "now").
+ * Used by the Item 52 backup restore, so a hand-edited backup file can
+ * never poison the log.
+ */
+export function sanitizeVisitEntry(raw: any, now: number = Date.now()): VisitedEntry | null {
+    if (!raw || typeof raw !== "object") return null;
+    const input = visitInputFromRequest(raw);
+    if (!input) return null;
+    const first = typeof raw.firstVisited === "number" && raw.firstVisited >= 0 ? raw.firstVisited : null;
+    const last = typeof raw.lastVisited === "number" && raw.lastVisited >= 0 ? raw.lastVisited : null;
+    const count = Number.isInteger(raw.visitCount) && raw.visitCount > 0 ? raw.visitCount : 1;
+    return {
+        key: input.key,
+        site: input.site,
+        id: input.id,
+        title: input.title,
+        cover: input.cover,
+        pages: input.pages,
+        sourceUrl: input.sourceUrl,
+        firstVisited: first !== null ? first : (last !== null ? last : now),
+        lastVisited: last !== null ? last : (first !== null ? first : now),
+        visitCount: count,
+    };
+}
+
+/**
+ * The backup's union rule (pure): a visit that exists locally is kept as-is
+ * (local wins, never deleted); only keys the log does not have yet are
+ * imported. Same policy as the bookmark/history merges.
+ */
+export function visitsToImport(local: VisitedEntry[], imported: VisitedEntry[]): VisitedEntry[] {
+    const known = new Set(local.map((entry) => entry.key));
+    const out: VisitedEntry[] = [];
+    for (const entry of imported) {
+        if (!known.has(entry.key)) {
+            out.push(entry);
+            known.add(entry.key);
+        }
+    }
+    return out;
+}
+
+/** Every stored visit, newest first (backup export reads the whole log). */
+export async function listAllVisits(): Promise<VisitedEntry[]> {
+    const db = await openVisitedDb();
+    try {
+        const tx = db.transaction(VISITED_STORE, "readonly");
+        const all = await idbRequestToPromise(tx.objectStore(VISITED_STORE).getAll() as IDBRequest<VisitedEntry[]>);
+        all.sort((a, b) => b.lastVisited - a.lastVisited || a.key.localeCompare(b.key));
+        return all;
+    } finally {
+        db.close();
+    }
+}
+
+/**
+ * Write imported visits (already validated + filtered by visitsToImport).
+ * Returns how many rows landed. Existing keys are never overwritten here —
+ * callers run visitsToImport first.
+ */
+export async function importVisits(entries: VisitedEntry[]): Promise<number> {
+    if (entries.length === 0) return 0;
+    const db = await openVisitedDb();
+    try {
+        const tx = db.transaction(VISITED_STORE, "readwrite");
+        const store = tx.objectStore(VISITED_STORE);
+        for (const entry of entries) store.put(entry);
+        await new Promise<void>((resolve, reject) => {
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error || new Error("visit import failed"));
+        });
+        return entries.length;
+    } finally {
+        db.close();
+    }
+}
+
 /** Record one visit (upsert). The worker calls this with the validated input. */
 export async function recordVisit(input: VisitedInput, now: number = Date.now()): Promise<VisitedEntry> {
     const db = await openVisitedDb();

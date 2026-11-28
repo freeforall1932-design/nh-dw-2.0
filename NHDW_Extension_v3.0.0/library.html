@@ -93,6 +93,14 @@
       <p id="importStatus" class="hint" role="status" aria-live="polite"></p>
       <div id="sourceList"></div>
       <div class="buttons"><button id="loadSample" type="button" class="secondary">Show bundled sample data</button></div>
+      <h2>Data root</h2>
+      <p id="dataRootStatus" class="hint">Checking…</p>
+      <div class="buttons">
+        <button id="dataRootChoose" type="button" class="secondary">Choose folder…</button>
+        <button id="dataRootRegrant" type="button" class="secondary" hidden>Re-grant access</button>
+        <button id="dataRootClear" type="button" class="secondary" hidden>Back to browser storage</button>
+      </div>
+      <p class="hint">Imported indexes and cached thumbnails normally live in browser-internal storage, which is wiped whenever the extension folder moves (a new unpacked install gets a new extension ID). A chosen folder on any drive survives that: existing data is copied into <code>library/</code> and <code>thumbs/</code> inside it, and it is used whenever the browser still grants access. The folder is never deleted or modified beyond those two subfolders.</p>
       <h2>Watches</h2>
       <p class="hint">A watch is a saved tag combination (e.g. vanilla + english) with a one-click refresh: it walks each tag's newest listings on the source's documented API — sequentially, one page at a time, politely rate-limited — and stops at the first title the index already knows, merging only genuinely new titles. New titles carry a NEW badge in Browse until you clear them. Refreshes never run in parallel, and a rate limit stops the refresh with words instead of retrying.</p>
       <label>Source <select id="watchSource"></select></label>

@@ -41,6 +41,7 @@ import type { BookmarkCandidate } from "../utils/bookmarkQueue";
 import { candidateFromGalleryRow, chunkArray, SEND_CHUNK } from "./sendQueue";
 import { WATCHES_STORAGE, Watch, createWatch, sanitizeWatchList } from "./watches";
 import { refreshWatch } from "./watchRefresh";
+import { chooseDataRoot, clearDataRoot, dataRootStatus, regrantDataRoot } from "./dataRoot";
 import { API_KEY_STORAGE } from "../utils/apiAuth";
 import { BYPASS_SAVE_AS_STORAGE } from "../background/downloadControl";
 import { CACHE_CAP_STORAGE, DEFAULT_CACHE_MB, normalizeThumbMode, THUMB_MODE_STORAGE, ThumbMode } from "./thumbLru";
@@ -841,6 +842,89 @@ async function refreshUsage(): Promise<void> {
     line.textContent = "Extension storage: " + (usage.usage / (1024 * 1024)).toFixed(1) + " MB used of " + (usage.quota / (1024 * 1024)).toFixed(0) + " MB reported.";
 }
 
+// ------------------------------------------------------------- data root
+
+async function refreshDataRootStatus(): Promise<void> {
+    const status = $("dataRootStatus");
+    const choose = $("dataRootChoose") as HTMLButtonElement;
+    const regrant = $("dataRootRegrant") as HTMLButtonElement;
+    const clear = $("dataRootClear") as HTMLButtonElement;
+    let outcome: Awaited<ReturnType<typeof dataRootStatus>>;
+    try {
+        outcome = await dataRootStatus();
+    } catch (error: any) {
+        status.textContent = "The data-root status could not be read: " + (error && error.message ? error.message : String(error));
+        choose.disabled = true;
+        regrant.hidden = true;
+        clear.hidden = true;
+        return;
+    }
+    choose.disabled = !outcome.supported;
+    regrant.hidden = !(outcome.configured && outcome.permission === "prompt");
+    clear.hidden = !outcome.configured;
+    if (!outcome.supported) {
+        status.textContent = "This browser has no folder picker (File System Access API) — data stays in browser-internal storage. Chromium only; the Firefox build always uses browser storage.";
+        return;
+    }
+    if (!outcome.configured) {
+        status.textContent = "Using browser-internal storage. Choosing a folder moves imported indexes and cached thumbnails to a real location that survives extension-folder changes (§8.2).";
+        return;
+    }
+    const name = outcome.name ? '"' + outcome.name + '"' : "the chosen folder";
+    if (outcome.usable) {
+        status.textContent = "Using " + name + " — indexes live in its library/ folder, thumbnails in its thumbs/ folder.";
+    } else {
+        status.textContent = name + " is chosen but access needs re-granting — until then browser-internal storage is used and nothing is lost.";
+    }
+}
+
+function wireDataRoot(): void {
+    $("dataRootChoose").addEventListener("click", () => {
+        void (async () => {
+            const choose = $("dataRootChoose") as HTMLButtonElement;
+            choose.disabled = true;
+            try {
+                const outcome = await chooseDataRoot();
+                if (outcome.ok) {
+                    $("dataRootStatus").textContent = "Using \"" + (outcome.name || "the chosen folder") + "\" — copied " +
+                        outcome.migrated!.library + " index file(s) and " + outcome.migrated!.thumbs + " cached thumbnail(s) into it.";
+                    await reloadFromStore();
+                    refreshThumbCacheStatus();
+                    refreshUsage();
+                } else {
+                    $("dataRootStatus").textContent = outcome.error || "the folder was not chosen";
+                }
+            } finally {
+                await refreshDataRootStatus();
+            }
+        })();
+    });
+    $("dataRootRegrant").addEventListener("click", () => {
+        void (async () => {
+            const outcome = await regrantDataRoot();
+            if (outcome.ok) {
+                $("dataRootStatus").textContent = "Access re-granted — back to \"" + (outcome.name || "the chosen folder") + "\".";
+                await reloadFromStore();
+                refreshThumbCacheStatus();
+            } else {
+                $("dataRootStatus").textContent = outcome.error || "the grant was not given";
+            }
+            await refreshDataRootStatus();
+        })();
+    });
+    $("dataRootClear").addEventListener("click", () => {
+        if (!window.confirm("Stop using the chosen folder? The folder and everything in it stays untouched; the library goes back to browser-internal storage.")) return;
+        void (async () => {
+            await clearDataRoot();
+            $("dataRootStatus").textContent = "Back to browser-internal storage. The chosen folder was not modified.";
+            await reloadFromStore();
+            refreshThumbCacheStatus();
+            refreshUsage();
+            await refreshDataRootStatus();
+        })();
+    });
+}
+
 async function refreshThumbCacheStatus(): Promise<void> {
     const line = $("thumbCacheStatus");
     try {
@@ -933,6 +1017,7 @@ function wireRail(): void {
         if (name === "settings") {
             renderSourceList();
             renderWatchSettings();
+            refreshDataRootStatus();
             refreshUsage();
             refreshThumbCacheStatus();
         }
@@ -1134,6 +1219,8 @@ function wireWatchSettings(): void {
 }
 
 function wireSettings(): void {
+    // Data root (§7.1): choose / re-grant / back to browser storage.
+    wireDataRoot();
     // Watches (§6): builder + list + downloads toggle.
     wireWatchSettings();
     // Thumbnail cache (§8.8): source mode, cap, readout, clear.

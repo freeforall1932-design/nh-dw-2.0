@@ -182,6 +182,25 @@ export function recountRefreshTags(tags: Map<number, IndexTag>, rows: GalleryRow
     return out;
 }
 
+/**
+ * The backup's union rule (pure): watches are merged by id, local wins for
+ * rows that exist in both, imported rows the list does not have yet are
+ * appended. Same policy as the bookmark/history merges (Item 52).
+ */
+export function mergeImportedWatches(local: Watch[], imported: Watch[]): { watches: Watch[]; added: number } {
+    const known = new Set(local.map((watch) => watch.id));
+    const out = local.slice();
+    let added = 0;
+    for (const watch of imported) {
+        if (!known.has(watch.id)) {
+            out.push(watch);
+            known.add(watch.id);
+            added++;
+        }
+    }
+    return { watches: out, added };
+}
+
 export interface MergeResult {
     rows: GalleryRow[];
     tags: Map<number, IndexTag>;

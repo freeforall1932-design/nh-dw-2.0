@@ -26,6 +26,7 @@ import {
     THUMB_MODE_STORAGE,
     thumbKeyFor,
 } from "./thumbLru";
+import { DATA_ROOT_THUMBS_DIR, resolveRootDir } from "./dataRoot";
 import { THUMBS_STORE_NAME, idbRequestToPromise, openLibraryDb } from "../utils/libraryDb";
 
 const THUMB_DIR = "thumbs";
@@ -60,8 +61,11 @@ function storageRoot(): FileSystemDirectoryHandle {
 }
 
 async function thumbDirectory(): Promise<FileSystemDirectoryHandle> {
-    const root = await storageRoot();
-    return root.getDirectoryHandle(THUMB_DIR, { create: true });
+    // §7.1: the chosen data root first (<root>/thumbs), OPFS fallback.
+    const root = await resolveRootDir(DATA_ROOT_THUMBS_DIR);
+    if (root) return root;
+    const opfs = await storageRoot();
+    return opfs.getDirectoryHandle(THUMB_DIR, { create: true });
 }
 
 /** The configured cap in bytes; 0 disables the cache. */
