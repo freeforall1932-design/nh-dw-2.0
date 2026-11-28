@@ -44,6 +44,7 @@ import { rememberFailedGalleries, forgetFailedGalleries, readPendingFailuresSett
 import { handleBookmarkMessage, markBookmarksDownloaded, markBookmarksFailed, markBookmarksDownloading } from "./bookmarkService";
 import { importVisits, listAllVisits, recordVisit, sanitizeVisitEntry, visitInputFromRequest, visitsToImport } from "../utils/visitedLog";
 import { mergeImportedWatches, sanitizeWatchList, WATCHES_STORAGE } from "../library/watches";
+import { mergeDeadMarks, normalizeDeadMarks, DEAD_MARKS_STORAGE } from "../library/deadMarks";
 var JSZip = require("jszip");
 
 // Folder-naming guard: re-asserts the filename/folder structure we request
@@ -1371,20 +1372,20 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
         // stores it owns — watches (chrome.storage) and the visited log
         // (IndexedDB) — so an export is one consistent snapshot.
         (async () => {
-            const watches = await new Promise<any[]>((resolve) => {
+            const stored = await new Promise<any>((resolve) => {
                 try {
-                    chrome.storage.local.get({ [WATCHES_STORAGE]: [] }, (elems: any) => {
-                        resolve(sanitizeWatchList(elems && elems[WATCHES_STORAGE]));
-                    });
+                    chrome.storage.local.get({ [WATCHES_STORAGE]: [], [DEAD_MARKS_STORAGE]: [] }, (elems: any) => resolve(elems || {}));
                 } catch (_) {
-                    resolve([]);
+                    resolve({});
                 }
             });
+            const watches = sanitizeWatchList(stored[WATCHES_STORAGE]);
+            const dead = normalizeDeadMarks(stored[DEAD_MARKS_STORAGE]);
             let visits: any[] = [];
             try {
                 visits = await listAllVisits();
             } catch (_) { /* an unreadable log exports as empty, never fails the backup */ }
-            sendResponse({ result: "success", library: { watches, visits } });
+            sendResponse({ result: "success", library: { watches, visits, dead } });
         })();
         return true;
     }
@@ -1397,15 +1398,14 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
             .map((raw: any) => sanitizeVisitEntry(raw))
             .filter((entry: any) => entry !== null);
         (async () => {
-            const localWatches = await new Promise<any[]>((resolve) => {
+            const local = await new Promise<any>((resolve) => {
                 try {
-                    chrome.storage.local.get({ [WATCHES_STORAGE]: [] }, (elems: any) => {
-                        resolve(sanitizeWatchList(elems && elems[WATCHES_STORAGE]));
-                    });
+                    chrome.storage.local.get({ [WATCHES_STORAGE]: [], [DEAD_MARKS_STORAGE]: [] }, (elems: any) => resolve(elems || {}));
                 } catch (_) {
-                    resolve([]);
+                    resolve({});
                 }
             });
+            const localWatches = sanitizeWatchList(local[WATCHES_STORAGE]);
             const mergedWatches = mergeImportedWatches(localWatches, importedWatches);
             try {
                 chrome.storage.local.set({ [WATCHES_STORAGE]: mergedWatches.watches }, () => { /* saved */ });
@@ -1416,10 +1416,21 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
                 const toImport = visitsToImport(localVisits, importedVisits);
                 visitsAdded = await importVisits(toImport);
             } catch (_) { /* an unreadable log imports nothing, never fails the restore */ }
+            let deadAdded = 0;
+            try {
+                const importedDead = normalizeDeadMarks(library.dead);
+                if (importedDead.length > 0) {
+                    const localDead = normalizeDeadMarks(local[DEAD_MARKS_STORAGE]);
+                    const merged = mergeDeadMarks(localDead, importedDead);
+                    chrome.storage.local.set({ [DEAD_MARKS_STORAGE]: merged }, () => { /* saved */ });
+                    deadAdded = merged.length - localDead.length;
+                }
+            } catch (_) { /* bookkeeping only */ }
             sendResponse({
                 result: "success",
                 watchesAdded: mergedWatches.added,
                 visitsAdded,
+                deadAdded: Math.max(0, deadAdded),
             });
         })();
         return true;

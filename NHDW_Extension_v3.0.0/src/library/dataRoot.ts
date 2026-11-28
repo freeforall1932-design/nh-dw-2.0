@@ -26,6 +26,24 @@ const DATA_ROOT_HANDLE_NAME = "dataRoot";
 export const DATA_ROOT_LIBRARY_DIR = "library";
 export const DATA_ROOT_THUMBS_DIR = "thumbs";
 
+/** §7.3 toggle: completed ARCHIVES are written into the data root (the
+    archive master folder still shapes the subfolder) instead of going
+    through the browser download manager. Raw mode stays browser-managed. */
+export const DOWNLOAD_TO_ROOT_STORAGE = "libraryDownloadToRoot";
+
+/** The stored flag, read defensively (worker context, node VM, old builds). */
+export function downloadToRootFlag(): Promise<boolean> {
+    return new Promise((resolve) => {
+        try {
+            chrome.storage.local.get({ [DOWNLOAD_TO_ROOT_STORAGE]: false }, (elems: any) => {
+                resolve(!!elems && elems[DOWNLOAD_TO_ROOT_STORAGE] === true);
+            });
+        } catch (_) {
+            resolve(false);
+        }
+    });
+}
+
 export type RootPermission = "granted" | "prompt" | "denied" | null;
 
 export interface DataRootStatus {
@@ -86,7 +104,8 @@ export async function dataRootStatus(): Promise<DataRootStatus> {
 /**
  * The resolved directory for a library subdirectory, or null when the data
  * root is absent, unsupported or not currently granted (the caller then
- * falls back to OPFS). `mode` names the subdir: "library" or "thumbs".
+ * falls back to OPFS). `subdir` names it: "library", "thumbs", or "" for
+ * the root itself (§7.3 archive destination).
  */
 export async function resolveRootDir(subdir: string): Promise<any | null> {
     const handle = await storedRoot();
@@ -94,6 +113,7 @@ export async function resolveRootDir(subdir: string): Promise<any | null> {
     const permission = await permissionOf(handle);
     if (permission !== "granted") return null;
     try {
+        if (subdir === "") return handle;
         return await handle.getDirectoryHandle(subdir, { create: true });
     } catch (_) {
         return null;
@@ -212,4 +232,56 @@ export async function clearDataRoot(): Promise<void> {
     try {
         await clearStoredHandle(DATA_ROOT_HANDLE_NAME);
     } catch (_) { /* nothing stored */ }
+}
+
+// ---- §7.3: completed archives into the data root -------------------------
+
+/**
+ * Write one artifact blob into `dir`, honoring "sub/folder/name.ext" paths
+ * (the archive master folder shapes them exactly as chrome.downloads
+ * filenames do), uniquifying like the download manager, and NEVER silently
+ * overwriting an existing file. Throws on refusal — the caller falls back.
+ */
+export async function writeArtifactIntoDirectory(dir: any, filename: string, blob: Blob): Promise<void> {
+    const segments = String(filename).split("/").map((s) => s.trim()).filter((s) => s !== "" && s !== "." && s !== "..");
+    if (segments.length === 0) {
+        throw new Error("the artifact name is empty after sanitizing");
+    }
+    // Invalid characters chrome.downloads would also refuse — mirror its
+    // strictness so names stay identical in both paths.
+    for (const segment of segments) {
+        if (/[<>:"|?*\u0000-\u001f]/.test(segment)) {
+            throw new Error('the artifact name contains a character no file system accepts: "' + segment + '"');
+        }
+    }
+    let current = dir;
+    for (let i = 0; i < segments.length - 1; i++) {
+        current = await current.getDirectoryHandle(segments[i], { create: true });
+    }
+    const leafDir = current;
+    const filenameBase = segments[segments.length - 1];
+    for (let attempt = 0; attempt < 500; attempt++) {
+        const candidate = attempt === 0 ? filenameBase
+            : (() => {
+                const dot = filenameBase.lastIndexOf(".");
+                const stem = dot > 0 ? filenameBase.slice(0, dot) : filenameBase;
+                const ext = dot > 0 ? filenameBase.slice(dot) : "";
+                return stem + " (" + attempt + ")" + ext;
+            })();
+        const exists = await leafDir.getFileHandle(candidate).then(() => true).catch(() => false);
+        if (exists) continue;
+        const handle = await leafDir.getFileHandle(candidate, { create: true });
+        try {
+            const writable = await (handle as any).createWritable();
+            await writable.write(blob);
+            await writable.close();
+            return;
+        } catch (writeError) {
+            // Never leave a partial artifact claiming the real name: drop it
+            // and rethrow so the caller falls back to the browser path.
+            try { await leafDir.removeEntry(candidate); } catch (_) { /* already gone */ }
+            throw writeError;
+        }
+    }
+    throw new Error("could not find a unique name for the artifact in the data root");
 }

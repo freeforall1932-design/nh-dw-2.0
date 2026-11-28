@@ -39,6 +39,8 @@ export interface TransferLibrarySection {
     watches: Watch[];
     /** Visited-log rows (already sanitized by the builder). */
     visits: VisitedEntry[];
+    /** §8.3 dead marks: composite keys only (already sanitized by the builder). */
+    dead: string[];
 }
 
 export interface TransferPayload {
@@ -81,7 +83,8 @@ export function buildTransferPayload(
         bookmarks: safeBookmarks,
         history: safeHistory
     };
-    if (library && (library.watches.length > 0 || library.visits.length > 0)) {
+    if (library && (library.watches.length > 0 || library.visits.length > 0 ||
+        (Array.isArray(library.dead) && library.dead.length > 0))) {
         payload.library = library;
     }
     return payload;
@@ -152,6 +155,7 @@ export function parseTransferPayload(text: string): ParsedTransfer {
         library = {
             watches: Array.isArray(payload.library.watches) ? payload.library.watches : [],
             visits: Array.isArray(payload.library.visits) ? payload.library.visits : [],
+            dead: Array.isArray(payload.library.dead) ? payload.library.dead : [],
         };
     }
     return { ok: true, bookmarks: bookmarks, history: history, library: library };

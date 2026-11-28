@@ -1,7 +1,7 @@
 # Offline index + library tab plan
 
 **Recorded:** 2026-11-26 (session `arena/1af576b7-nh-dw-2-0`, branched from `f5be2ec`).
-**Status:** **Phases 1–4 plus 4b landed** (same session): Phase 1 —
+**Status:** **Phases 1–4 plus 4b and 4c landed** (same session): Phase 1 —
 `library.html` rail + importer + dummy-data mode (23 tests); Phase 2 —
 `tools/indexer/` API v2 walker (Route A, resumable, offline-checked, 11
 checks incl. a round-trip through the real importer), `.gitignore` for index
@@ -11,13 +11,12 @@ cap and a choosable source mode (cached-first / live-only); Phase 4 —
 watches (§6, API-driven sequential refresh with early-stop) + the §7.2
 save-as bypass; Phase 4b — the §7.1 FS Access data root (choose / re-grant /
 clear, OPFS migration, libraryStore + thumbCache routing) and the Item 52
-backup extended with watches + the visited log. 964 Chrome suite green.
-**Deferred to Phase 4c, with reasons:** the §7.3 download-destination
-redirect (writing archives through the handle instead of chrome.downloads
-threads the offscreen/worker download core — a focused change that must
-respect the completion-tracking contract) and the §8.3 dead flag (needs a
-clean 404 classification at the metadata-resolution seam, which today
-swallows errors). Phases 5–6 not started. This doc captures the design
+backup extended with watches + the visited log; Phase 4c — the §7.3
+download-destination redirect (finished archives written through the data
+root, browser path always kept as fallback) and the §8.3 dead flag
+(conservative 404 classification, dead marks in chrome.storage.local,
+"dead on source" chips + one-click mirror search in Browse). 976 Chrome
+suite green. Phases 5–6 not started. This doc captures the design
 agreed in discussion so a future session does not re-derive it.
 
 The idea in one line: **an offline, tag-first index of titles that filters
@@ -341,6 +340,29 @@ into the phase where it belongs.
   toggle landed (`BYPASS_SAVE_AS_STORAGE` in `downloadControl.ts`, pure
   `downloadOptionsFor`, saveAs only ever false). The §7.1 data root and
   the backup extension landed next (Phase 4b).
+- **Phase 4c — archive redirect + dead flag. LANDED.** §7.3: a Settings
+  checkbox (`libraryDownloadToRoot`, only enabled while a usable data root
+  exists) redirects finished ZIP/CBZ/PDF archives — never raw mode, which
+  stays browser-managed by design — into the data root: `Downloader`
+  resolves the ROOT itself per instance (the artifact filename already
+  carries the archive master folder, so the folder structure inside the
+  root mirrors Downloads exactly); `writeArtifactIntoDirectory` mirrors
+  chrome.downloads naming (subfolder creation, `" (n)"` uniquify,
+  invalid-character rejection, partial file removed on write failure), and
+  ANY failure falls back to the normal browser download so an archive is
+  never lost to the setting. §8.3: failures land in `markBookmarksFailed`
+  (the single seam all download paths already flow through), where
+  `noteDeadCandidates` classifies conservatively — a mark requires the
+  site's own 404 AND an explicit "gone" signal (the mirror run's "found no
+  copy on the sibling sites", or Tailspace's own "has no image at the
+  address"); a challenge, a network failure, a single broken raw page, or
+  a 404 with the mirror setting off NEVER marks a row dead (a false "dead"
+  is worse than a missed one). Marks are composite keys only (cap 2000,
+  union, chrome.storage.local, only explicit Clear deletes), Browse adds a
+  "dead on source" chip + a "Search mirrors" button built from the
+  mirrorFallback chains, and the backup's `library` section carries `dead`
+  (union restore, older builds ignore it). Tests: `test/dead-marks.test.js`
+  (12) + backup payload extension.
 - **Phase 4b — data root + backup extension. LANDED.** `src/utils/libraryDb.ts`
   version 3 gains the `handles` store (IndexedDB is the only place a
   FileSystemDirectoryHandle persists). `src/library/dataRoot.ts`: choose

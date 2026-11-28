@@ -9,6 +9,7 @@ import { buildPdfDocument, jpegInfo, PdfImage } from "../utils/pdfBuilder";
 import { startTrackedDownload, normalizeRawConcurrency, ARCHIVE_COMPLETION_MAX_WAIT_MS } from "./downloadControl";
 import { errorMessage } from "../utils/utils";
 import { sanitizeArtifactFilename } from "../utils/artifactName";
+import { downloadToRootFlag, resolveRootDir, writeArtifactIntoDirectory } from "../library/dataRoot";
 import { ArchiveIdentity, archiveGalleryId } from "../utils/archiveIdentity";
 import { NhentaiRateLimitError } from "../utils/apiAuth";
 // Re-export so existing tests (`require('../build/test/background/Downloader.js')`)
@@ -553,9 +554,45 @@ export default class Downloader
             : filename;
     }
 
+    // §7.3 download destination (phase 4c): when the settings send archives
+    // to the data root and a folder is chosen AND currently granted, the
+    // completed artifact is written straight into that folder (the archive
+    // master folder still shapes the subfolder) and chrome.downloads is
+    // skipped for it. Any failure — no grant, picker absent, write error —
+    // falls back to the browser download path, so the redirect can never
+    // lose an artifact. Raw mode keeps the browser manager (its concurrency
+    // and cancel model are built on chrome.downloads by design).
+    #rootDirPromise: Promise<any | null> | null = null;
+
+    #resolveDestination(): Promise<any | null> {
+        if (this.#rootDirPromise === null) {
+            // The ROOT itself: the artifact filename already carries the
+            // archive master folder ("NHDW/Title.zip"), so the folder
+            // structure inside the data root mirrors Downloads exactly.
+            // The flag is read per instance, guarded — no flag/no storage
+            // (node VM, offscreen relay) resolves null and the browser path
+            // stays byte-for-byte unchanged.
+            this.#rootDirPromise = downloadToRootFlag()
+                .then((on) => (on ? resolveRootDir("") : null))
+                .catch(() => null);
+        }
+        return this.#rootDirPromise;
+    }
+
     async #downloadBlob(content: Blob, filename: string, requireCompletion: boolean = false): Promise<void> {
-        const { url, revoke } = await this.#urlForBlob(content);
         filename = this.#archiveArtifactName(filename);
+        const destination = await this.#resolveDestination();
+        if (destination) {
+            try {
+                await writeArtifactIntoDirectory(destination, filename, content);
+                return; // artifact is in the data root; nothing for chrome.downloads to do
+            } catch (_) {
+                // Fall through to the browser download path — never lose an
+                // artifact to a redirect failure. (A partial file is removed
+                // by writeArtifactIntoDirectory before it throws.)
+            }
+        }
+        const { url, revoke } = await this.#urlForBlob(content);
         try {
             await this.#saveArtifact(url, filename, requireCompletion);
         } catch (error) {

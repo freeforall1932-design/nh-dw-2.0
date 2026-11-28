@@ -148,12 +148,18 @@ describe("transfer payload library section", () => {
     });
 
     it("tolerates a hand-edited, malformed library section", () => {
-        const payload = buildTransferPayload(minimalBookmarks(), {}, new Date("2026-11-26"), { watches: [], visits: [] });
-        payload.library = { watches: "nonsense", visits: 42 };
+        const library = {
+            watches: sanitizeWatchList([createWatch("w1", "nhentai", [17], "vanilla", 1)]),
+            visits: [sanitizeVisitEntry(visitEntry("nhentai:9", 7000))],
+            dead: ["nhentai:1"],
+        };
+        const payload = buildTransferPayload(minimalBookmarks(), {}, new Date("2026-11-26"), library);
+        payload.library = { watches: "nonsense", visits: 42, dead: true };
         const parsed = parseTransferPayload(serializeTransfer(payload));
         assert.strictEqual(parsed.ok, true);
         assert.deepStrictEqual(parsed.library.watches, []);
         assert.deepStrictEqual(parsed.library.visits, []);
+        assert.deepStrictEqual(parsed.library.dead, []);
     });
 
     it("carries the same app marker", () => {

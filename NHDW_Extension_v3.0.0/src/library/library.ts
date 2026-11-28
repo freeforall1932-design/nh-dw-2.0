@@ -41,7 +41,9 @@ import type { BookmarkCandidate } from "../utils/bookmarkQueue";
 import { candidateFromGalleryRow, chunkArray, SEND_CHUNK } from "./sendQueue";
 import { WATCHES_STORAGE, Watch, createWatch, sanitizeWatchList } from "./watches";
 import { refreshWatch } from "./watchRefresh";
-import { chooseDataRoot, clearDataRoot, dataRootStatus, regrantDataRoot } from "./dataRoot";
+import { chooseDataRoot, clearDataRoot, dataRootStatus, DOWNLOAD_TO_ROOT_STORAGE, downloadToRootFlag, regrantDataRoot } from "./dataRoot";
+import { DEAD_MARKS_STORAGE, mergeDeadMarks, normalizeDeadMarks, readDeadMarks, writeDeadMarks } from "./deadMarks";
+import { buildMirrorSearchUrl } from "../utils/mirrorFallback";
 import { API_KEY_STORAGE } from "../utils/apiAuth";
 import { BYPASS_SAVE_AS_STORAGE } from "../background/downloadControl";
 import { CACHE_CAP_STORAGE, DEFAULT_CACHE_MB, normalizeThumbMode, THUMB_MODE_STORAGE, ThumbMode } from "./thumbLru";
@@ -86,6 +88,7 @@ let thumbMode: ThumbMode = "cached"; // thumbnail source choice (loaded at boot)
 let watches: Watch[] = []; // §6 saved tag combinations (storage-glued below)
 let refreshBusy = false; // one watch refresh at a time — sequential by design
 const watchDraft = { site: "", tagIds: new Set<number>() }; // Settings watch builder
+let deadMarks: Set<string> = new Set(); // §8.3 composite keys the source no longer carries
 const selection = new Set<string>(); // composite keys, siteKeys.ts convention
 
 function $(id: string): HTMLElement {
@@ -352,6 +355,31 @@ function renderResults(): void {
             badge.textContent = "NEW";
             badge.title = "New since the last " + (watches.find((w) => w.newKeys.indexOf(key) !== -1) || { label: "watch" }).label + " refresh";
             body.appendChild(badge);
+        }
+        if (deadMarks.has(key)) {
+            // §8.3: the source answered "gone" (all-pages 404, mirrors
+            // exhausted) for this title. Flag it, and offer the mirror
+            // search instead of a silent ghost row.
+            const dead = document.createElement("span");
+            dead.className = "deadChip";
+            dead.textContent = "dead on source";
+            dead.title = "A download attempt got the site's own not-found answer for every page and the mirror chain found no copy";
+            body.appendChild(dead);
+            const search = document.createElement("button");
+            search.type = "button";
+            search.className = "secondary";
+            search.textContent = "Search mirrors";
+            search.title = "Open this title's search on the sibling sites mirrorFallback knows";
+            search.addEventListener("click", () => {
+                const url = buildMirrorSearchUrl(source.meta.site, row[ROW.TITLE]);
+                if (url) {
+                    try { chrome.tabs.create({ url }); } catch (_) { window.open(url, "_blank"); }
+                } else {
+                    search.disabled = true;
+                    search.title = "No mirror search is known for " + source.meta.site;
+                }
+            });
+            body.appendChild(search);
         }
         if (viewMode === "list") body.appendChild(tagChipRow(source, row, 4));
         const line = document.createElement("p");
@@ -1018,6 +1046,7 @@ function wireRail(): void {
             renderSourceList();
             renderWatchSettings();
             refreshDataRootStatus();
+            refreshDeadMarksStatus();
             refreshUsage();
             refreshThumbCacheStatus();
         }
@@ -1218,9 +1247,49 @@ function wireWatchSettings(): void {
     });
 }
 
+// ------------------------------------------------------------- dead marks
+
+async function refreshDeadMarksStatus(): Promise<void> {
+    const line = $("deadMarksStatus");
+    const keys = await readDeadMarks();
+    deadMarks = new Set(keys);
+    line.textContent = keys.length === 0
+        ? "No dead marks — titles the source answered 'gone' for would show here."
+        : keys.length.toLocaleString() + " title(s) marked dead on source (Browse flags them; a mark never deletes anything).";
+    renderResults();
+}
+
+// ------------------------------------------------------------- settings
+
 function wireSettings(): void {
     // Data root (§7.1): choose / re-grant / back to browser storage.
     wireDataRoot();
+    // Dead marks (§8.3): readout + explicit clear.
+    $("deadMarksClear").addEventListener("click", () => {
+        if (!window.confirm("Clear every dead mark? Nothing was ever deleted by them — this only forgets which titles a source no longer carries.")) return;
+        writeDeadMarks([]);
+        deadMarks = new Set();
+        refreshDeadMarksStatus();
+    });
+    // §7.3: archive destination. The redirect only applies when a usable
+    // data root exists, so the checkbox reflects that and disables itself.
+    const toRoot = $("downloadToRoot") as HTMLInputElement;
+    try {
+        chrome.storage.local.get({ [DOWNLOAD_TO_ROOT_STORAGE]: false }, (elems: any) => {
+            toRoot.checked = !!elems && elems[DOWNLOAD_TO_ROOT_STORAGE] === true;
+        });
+    } catch (_) {
+        toRoot.checked = false;
+    }
+    void downloadToRootFlag().then(() => dataRootStatus()).then((status) => {
+        toRoot.disabled = !status.usable;
+        toRoot.title = status.usable ? "Finished ZIP/CBZ/PDF files are written into the data root (raw mode still uses the browser download manager)" : "Choose a data root folder first — the redirect writes into it";
+    });
+    toRoot.addEventListener("change", () => {
+        try {
+            chrome.storage.local.set({ [DOWNLOAD_TO_ROOT_STORAGE]: toRoot.checked }, () => { /* saved */ });
+        } catch (_) { /* session-only */ }
+    });
     // Watches (§6): builder + list + downloads toggle.
     wireWatchSettings();
     // Thumbnail cache (§8.8): source mode, cap, readout, clear.
@@ -1295,6 +1364,10 @@ function wireSettings(): void {
 }
 
 function boot(): void {
+    readDeadMarks().then((keys) => {
+        deadMarks = new Set(keys);
+        renderResults();
+    });
     try {
         chrome.storage.local.get({ [THUMB_MODE_STORAGE]: "cached" }, (elems: any) => {
             thumbMode = normalizeThumbMode(elems[THUMB_MODE_STORAGE]);

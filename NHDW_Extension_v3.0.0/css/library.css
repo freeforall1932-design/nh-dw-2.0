@@ -185,6 +185,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .watchRow .buttons, .watchRow button { display: inline-flex; }
 .watchRow p { margin: 3px 0 0; }
 .newChip { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: var(--radius-sm); background: var(--accent); color: #fff; font-size: 10px; font-weight: 750; letter-spacing: .06em; vertical-align: middle; }
+.deadChip { display: inline-block; margin-right: 8px; padding: 0 6px; border-radius: var(--radius-sm); border: 1px solid var(--bad); color: var(--bad); font-size: 10px; font-weight: 750; letter-spacing: .06em; vertical-align: middle; }
 #watchTagResults, #watchChosen { min-height: 20px; margin: 4px 0; }
 
 .card { position: relative; }

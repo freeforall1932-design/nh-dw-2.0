@@ -112,7 +112,12 @@
       <div id="watchList"></div>
       <h2>Downloads</h2>
       <label class="check"><input id="bypassSaveAs" type="checkbox"> Always skip Chrome's "ask where to save" dialog for this extension's downloads</label>
-      <p class="hint">Off (default) keeps your browser's own download behavior untouched. On, every archive this extension hands to Chrome lands directly in the download folder without the prompt.</p>
+      <label class="check"><input id="downloadToRoot" type="checkbox"> Save finished ZIP/CBZ/PDF archives into the data root (folder structure mirrors Downloads)</label>
+      <p class="hint">Off (default) keeps your browser's own download behavior untouched. The data-root option hands completed archives to the chosen folder directly — the browser's download list will not show them, and raw mode still uses the download manager. A write failure always falls back to the browser path, so an archive is never lost to this setting.</p>
+      <h2>Dead marks</h2>
+      <p id="deadMarksStatus" class="hint">Checking…</p>
+      <div class="buttons"><button id="deadMarksClear" type="button" class="secondary">Clear dead marks</button></div>
+      <p class="hint">When a download gets the site's own not-found answer for every page (and the mirror chain finds no copy), the title is flagged "dead on source" in Browse with a one-click mirror search. Marks are bookkeeping only — nothing is ever deleted because of one.</p>
       <h2>Size estimate</h2>
       <label>Average MB per page <input id="avgMbPerPage" type="number" min="1" max="1000" step="1"></label>
       <p class="hint">Used for the rough size estimate in the selection bar — not a promise about any one title. The panel's download history is a better source for what your mirrors actually average.</p>
