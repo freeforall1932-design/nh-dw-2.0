@@ -1,10 +1,13 @@
-# nhentai indexer — Route A
+# Library index tools — Route A
 
-Builds the offline library index ([INDEXER_PLAN.md](../../INDEXER_PLAN.md) §2)
-by walking nhentai's **documented API v2** politely, then emits the
-`.jsonl` file the Library tab imports. Nothing here scrapes HTML or bypasses
-anything: the API is the site's own documented door
-(`old deprecated source code/NHENTAI_API_V2.md`).
+Build the offline library index ([INDEXER_PLAN.md](../../INDEXER_PLAN.md) §2).
+`crawl.js` walks nhentai's **documented API v2** politely; `hitomi-crawl.js`
+maps hitomi's per-gallery metadata; `delta.js` diffs two index files into an
+updatable delta. All emit the `.jsonl` files the Library tab imports. Nothing
+here scrapes HTML or bypasses anything: the nhentai API is the site's own
+documented door (`old deprecated source code/NHENTAI_API_V2.md`), and the
+hitomi endpoint (`ltn.gold-usergeneratedcontent.net/galleries/<id>.js`) is the
+exact file the extension's own parser already reads.
 
 ## First run
 
@@ -53,3 +56,41 @@ The catalog walk is thousands of pages: at the polite pace roughly **2–3 h
 keyed, 5–6 h anonymous** for `--all` (per_page=100). Overnight job; the output
 is one 50–100 MB file. `vanilla + english`-scale *downloads* remain a
 separate, much heavier conversation (multi-TB) — the index is only metadata.
+
+## Second source: hitomi (metadata)
+
+```bash
+node tools/indexer/hitomi-crawl.js --selftest                 # offline sanity pass
+node tools/indexer/hitomi-crawl.js --ids ids.txt --out indexes/hitomi.jsonl.gz
+node tools/indexer/hitomi-crawl.js --offline ./js-dumps --out indexes/hitomi.jsonl
+```
+
+`ids.txt` carries one hitomi gallery id per line (discovery is deliberately
+out of scope: hitomi has no polite public listing API — ids come from you, and
+the extension's queue/history already produce them). Each gallery is ONE fetch
+of `ltn.gold-usergeneratedcontent.net/galleries/<id>.js` — the same payload
+`extractHitomiGallery` parses — rate-limited to ~15/min. `--offline` instead
+converts previously saved `.js` dumps. A 404 or junk payload is skipped WITH a
+count, never fatal, never guessed into a row.
+
+hitomi specifics: tags arrive as `name:namespace` strings — artist/group/
+character/parody/language/tag map straight onto §2, hitomi's `female`/`male`
+fold into the §2 tag namespace WITH the prefix kept (`female:big breasts`),
+and `category`/`series` are dropped (no §2 namespace). hitomi has no
+media_id, so the row's media_id slot carries the gallery id. **No thumbnail
+URL is guessed** (hitomi covers need unverified gg.js math) — hitomi rows
+render the placeholder card in Browse.
+
+## Delta updates
+
+```bash
+node tools/indexer/delta.js indexes/nhentai-old.jsonl indexes/nhentai-new.jsonl indexes/nhentai-delta.jsonl.gz
+```
+
+Diffs two §2 files of the SAME site and emits a delta: only the rows that are
+NEW or CHANGED (id, title, pages, uploaded, tags, thumb ext), plus a tag
+dictionary LOCAL to the delta (ids 1..k; the importer remaps them). Import it
+like any index file — Library → Settings → Index file — and it **merges into
+the stored index of the same site** (insert-or-replace by id, base rows keep
+their place, counts recomputed, unused tags dropped). A delta without a
+stored base refuses with the reason; the merged result is a full file.

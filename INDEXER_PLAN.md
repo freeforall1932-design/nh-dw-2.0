@@ -20,8 +20,12 @@ root, browser path always kept as fallback) and the §8.3 dead flag
 library Queue manager + Bookmarks grid + merged History, backups in
 library Settings); Phase 6 — the extras (§9): hitomi as a second metadata
 source (tool-side), offline cross-source title links, index delta updates,
-and opt-in opportunistic watch auto-refresh. 1023 Chrome tests + 193 e2e
-checks green. This doc captures the design
+and opt-in opportunistic watch auto-refresh. A dedicated adversarial code
+review over the whole series (`2bd76a4`) then fixed six issues the suite
+could not reach (auto-refresh on-open race, source-dropdown value loss on
+cross-link jumps, invented queue-heartbeat progress text, two dead exports,
+a stale §7.3 toggle). Final: 1026 Chrome tests + 193 e2e checks green; build
++ MV3 smoke clean. This doc captures the design
 agreed in discussion so a future session does not re-derive it.
 
 The idea in one line: **an offline, tag-first index of titles that filters
