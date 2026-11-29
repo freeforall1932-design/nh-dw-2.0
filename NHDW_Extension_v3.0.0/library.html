@@ -121,6 +121,8 @@
       <div id="watchChosen"></div>
       <div class="buttons"><button id="watchCreate" type="button" disabled>Create watch</button></div>
       <div id="watchList"></div>
+      <label class="check"><input id="watchAutoRefresh" type="checkbox"> Auto-refresh watches hourly while this tab is open</label>
+      <p class="hint">Off (default): you click Refresh and the walk runs sequentially, as always. On: an hourly alarm nudges THIS tab to run the same sequential walk — and when you first open the tab, if the last refresh is over an hour old, it runs once. The refresh always runs in a real tab (which passes the site's challenges); if this tab is closed, the alarm does nothing and the manual click stays the fallback.</p>
       <h2>Downloads</h2>
       <label class="check"><input id="bypassSaveAs" type="checkbox"> Always skip Chrome's "ask where to save" dialog for this extension's downloads</label>
       <label class="check"><input id="downloadToRoot" type="checkbox"> Save finished ZIP/CBZ/PDF archives into the data root (folder structure mirrors Downloads)</label>

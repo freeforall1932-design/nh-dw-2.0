@@ -31,6 +31,8 @@
         "src/library/historyMerge.ts",
         "src/library/queueStart.ts",
         "src/library/queueRows.ts",
+        "src/library/crossLink.ts",
+        "src/library/deltaMerge.ts",
         "src/utils/siteKeys.ts",
         "src/utils/tailspaceIds.ts",
         "src/utils/visitedLog.ts",

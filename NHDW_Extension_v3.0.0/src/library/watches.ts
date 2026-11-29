@@ -22,6 +22,16 @@ import { GalleryRow, IndexTag, ROW } from "./indexFormat";
 import { composeGalleryKey } from "../utils/siteKeys";
 
 export const WATCHES_STORAGE = "libraryWatches";
+/** §9 phase 6: opt-in watch auto-refresh. chrome.storage.local boolean; the
+    worker owns the ALARM (an extension page may not run), the library TAB
+    owns the actual refresh (a real tab passes challenges; the worker alone
+    cannot — the settled audit rule). False/absent = manual refresh only. */
+export const WATCH_AUTO_REFRESH_STORAGE = "libraryWatchAutoRefresh";
+/** When the last auto refresh ran (worker and tab both stamp it). */
+export const WATCH_LAST_AUTO_REFRESH_STORAGE = "libraryWatchesLastAutoRefresh";
+/** Alarm cadence: the minimum Chrome allows is 30 min; hourly is polite. */
+export const WATCH_AUTO_REFRESH_ALARM = "nhdwWatchAutoRefresh";
+export const WATCH_AUTO_REFRESH_PERIOD_MIN = 60;
 
 /** Safety cap: pages walked per tag per refresh (per_page=100 → 5000 scan). */
 export const MAX_PAGES_PER_TAG = 50;

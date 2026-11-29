@@ -29,6 +29,10 @@ export interface IndexMeta {
     exported: string;
     count: number;
     tagCount: number;
+    /** Delta file (§9 phase 6): rows are NEW-or-CHANGED against a base
+        index of the same site; the importer merges instead of replacing.
+        Never written by serializeIndex — the merged result is a full file. */
+    delta?: boolean;
 }
 
 export interface IndexTag {
@@ -90,6 +94,7 @@ function parseMeta(line: string, lineNo: number): IndexMeta {
         exported: typeof meta.exported === "string" ? meta.exported : "",
         count: typeof meta.count === "number" ? meta.count : 0,
         tagCount: typeof meta.tagCount === "number" ? meta.tagCount : 0,
+        delta: meta.delta === true,
     };
 }
 

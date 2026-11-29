@@ -28,6 +28,14 @@ module.exports = {
   resolve: {
     extensions: ['.ts', '.js', '.json'],
   },
+  // The 244 KiB default targets initial web-page loads; the MV3 service
+  // worker ships once per install/update and carries JSZip plus the per-site
+  // adapters. Keep hints ON for real growth, raise the bar to 512 KiB.
+  performance: {
+    hints: 'warning',
+    maxAssetSize: 512 * 1024,
+    maxEntrypointSize: 512 * 1024,
+  },
   output: {
     filename: '[name].js',
     path: path.resolve(__dirname, 'js'),

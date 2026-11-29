@@ -1,7 +1,7 @@
 # Offline index + library tab plan
 
 **Recorded:** 2026-11-26 (session `arena/1af576b7-nh-dw-2-0`, branched from `f5be2ec`).
-**Status:** **Phases 1–4 plus 4b, 4c and 5 landed** (same session): Phase 1 —
+**Status:** **All phases landed: 1–4, 4b, 4c, 5 and 6** (same session): Phase 1 —
 `library.html` rail + importer + dummy-data mode (23 tests); Phase 2 —
 `tools/indexer/` API v2 walker (Route A, resumable, offline-checked, 11
 checks incl. a round-trip through the real importer), `.gitignore` for index
@@ -18,8 +18,10 @@ root, browser path always kept as fallback) and the §8.3 dead flag
 "dead on source" chips + one-click mirror search in Browse); Phase 5 — the
 §4 panel slim-down (shared row/pipeline/backup modules, slim "now" panel,
 library Queue manager + Bookmarks grid + merged History, backups in
-library Settings). 995 Chrome tests + 193 e2e checks green. Phase 6 not
-started. This doc captures the design
+library Settings); Phase 6 — the extras (§9): hitomi as a second metadata
+source (tool-side), offline cross-source title links, index delta updates,
+and opt-in opportunistic watch auto-refresh. 1023 Chrome tests + 193 e2e
+checks green. This doc captures the design
 agreed in discussion so a future session does not re-derive it.
 
 The idea in one line: **an offline, tag-first index of titles that filters
@@ -399,6 +401,57 @@ into the phase where it belongs.
   tag source decision. Tests: `test/history-merge.test.js` (7),
   `test/queue-start.test.js` (9), `test/queue-rows.test.js` (3);
   `scripts/e2e-bookmark-panel.js` rewritten for the slim panel (8 phases).
+- **Phase 6 — extras. LANDED.** Each extra, with the decisions that bound it:
+  * **Second sources — hitomi (metadata route).** `tools/indexer/hitomi-crawl.js`
+    maps `ltn.gold-usergeneratedcontent.net/galleries/<id>.js` — the SAME
+    endpoint the extension already parses (`extractHitomiGallery`), so the
+    shapes cannot disagree — into §2 rows via the shared `mapCards` mapper.
+    hitomi tags are `"name:namespace"` strings: artist/group/character/
+    parody/language/tag map directly, hitomi's female/male fold into the
+    §2 tag namespace WITH the prefix kept (`female:big breasts`), category/
+    series are dropped (no §2 namespace — the nhentai mapper's rule). hitomi
+    has no media_id: the row's media_id slot carries the gallery id. NO
+    thumb URL is guessed (hitomi thumbs need gg.js math nobody has verified
+    here) — hitomi covers render the placeholder card. Modes: `--ids` file
+    (rate-limited ~15/min live fetch) or `--offline <dir>` conversion of
+    saved .js dumps; a 404/junk payload is skipped WITH A COUNT, never
+    fatal. Discovery (whole-site walking) deliberately NOT in scope: hitomi
+    has no polite public listing API; ids come from the user.
+  * **Cross-source title links (offline).** `src/library/crossLink.ts`
+    (pure): titles normalize hard — bracketed `[group]`/`(author)`
+    decoration dropped, diacritics folded, punctuation → space, lowercase —
+    and only EXACT normalized equality links (a wrong link is worse than
+    none). Browse rows gain a `↔ <site>` chip per other-source match
+    (capped at 3, samples excluded); clicking jumps to that source with the
+    title searched. Built in one pass whenever any index changes, never per
+    render.
+  * **Index delta updates.** Generator `tools/indexer/delta.js`: diff two §2
+    files of the same site → a delta file (schema 1, `_meta.delta: true`)
+    with only NEW-or-CHANGED rows (id, title/pages/uploaded/tags/thumb
+    compared) and a LOCAL tag dictionary (ids 1..k — the importer remaps).
+    Importer side `src/library/deltaMerge.ts` (pure): insert-or-replace by
+    id, base rows keep their position; dictionary unions by (ns, n);
+    counts recomputed; tags nobody uses anymore dropped (the chip sidebar
+    never offers an empty filter); a delta for a foreign site refuses; the
+    merged result is a FULL file (`serializeIndex`, no delta flag) stored
+    over the old one. `importIndexFile`: a delta without a stored base
+    refuses with the reason. Schema stays 1 — no arity change.
+  * **Watch auto-refresh (opt-in, challenge-safe).** The settled audit rule
+    holds: alarms alone are NOT Cloudflare-safe, so the worker owns ONLY an
+    hourly `chrome.alarms` timer (`nhdwWatchAutoRefresh`, created/cleared
+    from the `libraryWatchAutoRefresh` storage flag via onChanged + boot)
+    that NUDGES an open library tab (`tabs.sendMessage`) — the tab runs the
+    SAME sequential walk as a manual click, guarded by its own
+    due-stamp (`libraryWatchesLastAutoRefresh`) so an alarm and a fresh
+    open never double-refresh. Tab closed → the alarm does nothing and the
+    manual click stays the fallback; opening the tab runs one catch-up
+    walk if the stamp is over an hour old. Off by default.
+  * Tooling: webpack's performance bar raised to 512 KiB (hints stay on) —
+    the MV3 worker ships once per install and already carries JSZip; the
+    generic 244 KiB web-page default nagged at 245 KiB.
+  Tests: `test/cross-link.test.js` (9), `test/delta-merge.test.js` (9),
+  `test/hitomi-crawl.test.js` (10, requires the tool's pure halves);
+  `hitomi-crawl.js --selftest` offline sanity pass.
 - **Phase 4b — data root + backup extension. LANDED.** `src/utils/libraryDb.ts`
   version 3 gains the `handles` store (IndexedDB is the only place a
   FileSystemDirectoryHandle persists). `src/library/dataRoot.ts`: choose

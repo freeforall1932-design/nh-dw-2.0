@@ -24,6 +24,8 @@ import {
     serializeIndex,
     TagNamespace,
 } from "./indexFormat";
+import { buildCrossLinks, CrossLinkMap, crossLinksFor } from "./crossLink";
+import { mergeParsedIndexes } from "./deltaMerge";
 import {
     InvertedIndex,
     SortMode,
@@ -39,7 +41,7 @@ import { clearVisits, listAllVisits, VisitedEntry } from "../utils/visitedLog";
 import { DOWNLOAD_HISTORY_KEY } from "../utils/downloadHistory";
 import type { BookmarkCandidate } from "../utils/bookmarkQueue";
 import { candidateFromGalleryRow, chunkArray, SEND_CHUNK } from "./sendQueue";
-import { WATCHES_STORAGE, Watch, createWatch, sanitizeWatchList } from "./watches";
+import { WATCHES_STORAGE, WATCH_AUTO_REFRESH_STORAGE, WATCH_LAST_AUTO_REFRESH_STORAGE, WATCH_AUTO_REFRESH_PERIOD_MIN, Watch, createWatch, sanitizeWatchList } from "./watches";
 import { refreshWatch } from "./watchRefresh";
 import { chooseDataRoot, clearDataRoot, dataRootStatus, DOWNLOAD_TO_ROOT_STORAGE, downloadToRootFlag, regrantDataRoot } from "./dataRoot";
 import { DEAD_MARKS_STORAGE, mergeDeadMarks, normalizeDeadMarks, readDeadMarks, writeDeadMarks } from "./deadMarks";
@@ -120,6 +122,7 @@ let watches: Watch[] = []; // §6 saved tag combinations (storage-glued below)
 let refreshBusy = false; // one watch refresh at a time — sequential by design
 const watchDraft = { site: "", tagIds: new Set<number>() }; // Settings watch builder
 let deadMarks: Set<string> = new Set(); // §8.3 composite keys the source no longer carries
+let crossLinks: CrossLinkMap = new Map(); // §9 phase 6: title → other sources' rows
 const selection = new Set<string>(); // composite keys, siteKeys.ts convention
 
 function $(id: string): HTMLElement {
@@ -411,6 +414,24 @@ function renderResults(): void {
                 }
             });
             body.appendChild(search);
+        }
+        // §9 phase 6: the same title on another imported source — an OFFLINE
+        // pointer built from the indexes already held, unlike the network
+        // mirror search. Click jumps to that source with the title searched.
+        for (const link of crossLinksFor(crossLinks, source.meta.site, row[ROW.TITLE])) {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "miniChip crossChip";
+            chip.textContent = "\u2194 " + link.site;
+            chip.title = "This title is also in the " + link.site + " index (matched by title): jump there";
+            chip.addEventListener("click", () => {
+                sourceFilter = link.site;
+                titleQuery = link.title;
+                ($("titleSearch") as HTMLInputElement).value = link.title;
+                ($("sourceFilter") as HTMLSelectElement).value = link.site;
+                renderAll();
+            });
+            body.appendChild(chip);
         }
         if (viewMode === "list") body.appendChild(tagChipRow(source, row, 4));
         const line = document.createElement("p");
@@ -865,6 +886,8 @@ async function reloadFromStore(): Promise<void> {
         }
     }
     if (sources.length === 0) sources.push(buildSourceState(buildSampleIndex(), true));
+    // §9 phase 6: rebuild the title cross-links whenever any index changed.
+    crossLinks = buildCrossLinks(sources.map((source) => ({ site: source.meta.site, isSample: source.isSample, rows: source.rows })));
     resetFilters();
     renderAll();
     renderSourceList();
@@ -892,6 +915,24 @@ async function importIndexFile(file: File): Promise<void> {
     }
     try {
         const parsed = parseIndexText(text);
+        if (parsed.meta.delta === true) {
+            // Delta update (§9 phase 6): fold into the stored index of the
+            // same site instead of replacing it. No base yet → refuse with
+            // the reason; the delta alone is not a browsable source.
+            const base = sources.find((candidate) => candidate.meta.site === parsed.meta.site && !candidate.isSample);
+            if (!base) {
+                setImportStatus("Import refused: this file is a delta for " + parsed.meta.site + ", but no full " + parsed.meta.site + " index is stored yet — import the full index first.", true);
+                return;
+            }
+            const merged = mergeParsedIndexes({ meta: base.meta, tags: base.tags, rows: base.rows }, parsed);
+            await saveIndexFile(parsed.meta.site, serializeIndex(merged));
+            await reloadFromStore();
+            const added = merged.rows.length - base.rows.length;
+            setImportStatus("Delta merged into " + parsed.meta.site + ": " + Math.max(0, added).toLocaleString() + " new title(s), "
+                + (parsed.rows.length - Math.max(0, added)).toLocaleString() + " updated, "
+                + merged.rows.length.toLocaleString() + " titles total.", false);
+            return;
+        }
         await saveIndexFile(parsed.meta.site, text);
         await reloadFromStore();
         setImportStatus("Imported " + parsed.meta.site + ": " + parsed.rows.length.toLocaleString() + " titles, " + parsed.tags.size.toLocaleString() + " tags. Browse now runs on it.", false);
@@ -1288,6 +1329,62 @@ function wireWatchSettings(): void {
     });
 }
 
+// ------------------------------------------------- watch auto-refresh (§9)
+
+let watchAutoRefreshEnabled = false;
+
+function runAutoRefreshIfDue(reason: string): void {
+    if (!watchAutoRefreshEnabled || refreshBusy || watches.length === 0) {
+        return;
+    }
+    try {
+        chrome.storage.local.get({ [WATCH_LAST_AUTO_REFRESH_STORAGE]: 0 }, (elems: any) => {
+            const last = elems && typeof elems[WATCH_LAST_AUTO_REFRESH_STORAGE] === "number" ? elems[WATCH_LAST_AUTO_REFRESH_STORAGE] : 0;
+            if (Date.now() - last < WATCH_AUTO_REFRESH_PERIOD_MIN * 60 * 1000) {
+                return; // a recent walk already ran (alarm and open can overlap)
+            }
+            void refreshAllWatches().then(() => {
+                try {
+                    chrome.storage.local.set({ [WATCH_LAST_AUTO_REFRESH_STORAGE]: Date.now() }, () => { /* stamped */ });
+                } catch (_) { /* session-only */ }
+            }).catch(() => { /* the watch bar already showed the failure */ });
+        });
+    } catch (_) { /* no storage: manual refresh stands */ }
+    void reason; // named for the debug path; no telemetry leaves this page
+}
+
+function wireWatchAutoRefresh(): void {
+    const box = $("watchAutoRefresh") as HTMLInputElement;
+    try {
+        chrome.storage.local.get({ [WATCH_AUTO_REFRESH_STORAGE]: false }, (elems: any) => {
+            watchAutoRefreshEnabled = !!(elems && elems[WATCH_AUTO_REFRESH_STORAGE] === true);
+            box.checked = watchAutoRefreshEnabled;
+            runAutoRefreshIfDue("open"); // §9: the on-open catch-up
+        });
+    } catch (_) {
+        box.checked = false;
+    }
+    box.addEventListener("change", () => {
+        watchAutoRefreshEnabled = box.checked;
+        try {
+            chrome.storage.local.set({ [WATCH_AUTO_REFRESH_STORAGE]: watchAutoRefreshEnabled }, () => { /* saved */ });
+        } catch (_) { /* session-only */ }
+        if (watchAutoRefreshEnabled) {
+            runAutoRefreshIfDue("enabled");
+        }
+    });
+    // The worker's alarm nudge: only ever a NUDGE — this tab runs the same
+    // sequential walk as a manual click, or nothing when not due.
+    try {
+        chrome.runtime.onMessage.addListener((request: any) => {
+            if (request && request.action === "libraryWatchAutoRefresh") {
+                runAutoRefreshIfDue("alarm");
+            }
+            return false; // fire-and-forget; the channel closes at once
+        });
+    } catch (_) { /* no runtime */ }
+}
+
 // ------------------------------------------------------------- dead marks
 
 async function refreshDeadMarksStatus(): Promise<void> {
@@ -1305,6 +1402,9 @@ async function refreshDeadMarksStatus(): Promise<void> {
 function wireSettings(): void {
     // Data root (§7.1): choose / re-grant / back to browser storage.
     wireDataRoot();
+    // §9 phase 6: watch auto-refresh — the opt-in checkbox, the worker's
+    // alarm nudge, and the on-open catch-up.
+    wireWatchAutoRefresh();
     // Dead marks (§8.3): readout + explicit clear.
     $("deadMarksClear").addEventListener("click", () => {
         if (!window.confirm("Clear every dead mark? Nothing was ever deleted by them — this only forgets which titles a source no longer carries.")) return;
