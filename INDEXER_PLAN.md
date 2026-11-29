@@ -1,7 +1,7 @@
 # Offline index + library tab plan
 
 **Recorded:** 2026-11-26 (session `arena/1af576b7-nh-dw-2-0`, branched from `f5be2ec`).
-**Status:** **Phases 1–4 plus 4b and 4c landed** (same session): Phase 1 —
+**Status:** **Phases 1–4 plus 4b, 4c and 5 landed** (same session): Phase 1 —
 `library.html` rail + importer + dummy-data mode (23 tests); Phase 2 —
 `tools/indexer/` API v2 walker (Route A, resumable, offline-checked, 11
 checks incl. a round-trip through the real importer), `.gitignore` for index
@@ -15,8 +15,11 @@ backup extended with watches + the visited log; Phase 4c — the §7.3
 download-destination redirect (finished archives written through the data
 root, browser path always kept as fallback) and the §8.3 dead flag
 (conservative 404 classification, dead marks in chrome.storage.local,
-"dead on source" chips + one-click mirror search in Browse). 976 Chrome
-suite green. Phases 5–6 not started. This doc captures the design
+"dead on source" chips + one-click mirror search in Browse); Phase 5 — the
+§4 panel slim-down (shared row/pipeline/backup modules, slim "now" panel,
+library Queue manager + Bookmarks grid + merged History, backups in
+library Settings). 995 Chrome tests + 193 e2e checks green. Phase 6 not
+started. This doc captures the design
 agreed in discussion so a future session does not re-derive it.
 
 The idea in one line: **an offline, tag-first index of titles that filters
@@ -363,6 +366,39 @@ into the phase where it belongs.
   mirrorFallback chains, and the backup's `library` section carries `dead`
   (union restore, older builds ignore it). Tests: `test/dead-marks.test.js`
   (12) + backup payload extension.
+- **Phase 5 — panel slim-down. LANDED.** The §4 migration rule first: shared
+  modules both surfaces import — `queueStart.ts` (the one start pipeline:
+  per-site jobs, item 48), `queueRows.ts` (full + compact row builders,
+  `compactQueueRows` selector), `backupIO.ts` (Item 52 export/import),
+  `historyMerge.ts` (pure visited-log ⋈ download-history union, tested);
+  shared row styles moved to `css/queueRows.css` (loaded by index.html AND
+  library.html). The PANEL is the "now" surface: compact list (downloading /
+  failed rows only, per-row Cancel / retry), the small paste box, counts,
+  collapse, and an "Open the full queue in Library ↗" hand-over
+  (library.html#queue opens that rail section); search/filters/drag-reorder/
+  bulk/backups are gone from the panel and the e2e asserts their absence.
+  The LIBRARY gains: **Queue** (the full manager: paste-bulk, search, state/
+  date/site filters, select all/none, include-already, drag-reorder,
+  per-row download/cancel/remove, clear, Download selected, show-more
+  window, live progress line from the updateProgress broadcast),
+  **Bookmarks** (the favorites grid over the same store: search + site +
+  state filters, cover cards, ✓ marks, per-card download), **History**
+  (the §5 merged list: visited log + download history through
+  `mergeHistoryRows`, "downloaded without a visit" rows included, one-click
+  Bookmark sends the composite key to the queue), and **Settings → Backups**
+  (moved from the panel; the notice now also counts dead marks). The
+  §7.3 flag gained the item-72 treatment the offscreen e2e demanded: the
+  WORKER resolves `downloadToRoot` per job (`readDownloadOptionsWithDestination`,
+  `resolveWorkerBatchOptions`, `batchPipeline.gallerySettings`) and the
+  offscreen document receives the concrete boolean — a Downloader with an
+  explicit setting never touches chrome.storage (the e2e caught the 4c
+  self-read violating the offscreen contract; fixed here).
+  **Deferred with reason:** the History rail's one-click "add to watch"
+  (§5) — visits record no tags, and deriving a gallery's tags would need a
+  per-row metadata fetch; Bookmark works today, watch-from-history needs a
+  tag source decision. Tests: `test/history-merge.test.js` (7),
+  `test/queue-start.test.js` (9), `test/queue-rows.test.js` (3);
+  `scripts/e2e-bookmark-panel.js` rewritten for the slim panel (8 phases).
 - **Phase 4b — data root + backup extension. LANDED.** `src/utils/libraryDb.ts`
   version 3 gains the `handles` store (IndexedDB is the only place a
   FileSystemDirectoryHandle persists). `src/library/dataRoot.ts`: choose

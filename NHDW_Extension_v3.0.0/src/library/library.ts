@@ -35,7 +35,7 @@ import {
 import { buildSampleIndex } from "./sampleIndex";
 import { deleteIndexFile, libraryUsageEstimate, loadAllIndexes, saveIndexFile } from "./libraryStore";
 import { composeGalleryKey } from "../utils/siteKeys";
-import { clearVisits, countVisits, listVisits, VisitedEntry } from "../utils/visitedLog";
+import { clearVisits, listAllVisits, VisitedEntry } from "../utils/visitedLog";
 import { DOWNLOAD_HISTORY_KEY } from "../utils/downloadHistory";
 import type { BookmarkCandidate } from "../utils/bookmarkQueue";
 import { candidateFromGalleryRow, chunkArray, SEND_CHUNK } from "./sendQueue";
@@ -47,6 +47,37 @@ import { buildMirrorSearchUrl } from "../utils/mirrorFallback";
 import { API_KEY_STORAGE } from "../utils/apiAuth";
 import { BYPASS_SAVE_AS_STORAGE } from "../background/downloadControl";
 import { CACHE_CAP_STORAGE, DEFAULT_CACHE_MB, normalizeThumbMode, THUMB_MODE_STORAGE, ThumbMode } from "./thumbLru";
+import {
+    BookmarkItem,
+    BookmarkState,
+    SITE_FILTER_ALL,
+    bookmarkFilterSites,
+    bookmarkSelectionKeys,
+    bookmarkSiteCounts,
+    emptyBookmarkState,
+    normalizeBookmarkSiteFilter,
+    normalizeBookmarkState,
+    parseGalleryInput,
+    planBookmarkDownload
+} from "../utils/bookmarkQueue";
+import {
+    BOOKMARK_PAGE_SIZE,
+    BOOKMARK_QUERY_DEFAULTS,
+    BookmarkQuery,
+    bookmarkIsDownloaded,
+    bookmarkQuerySummary,
+    chunkBookmarkRows,
+    isDefaultBookmarkQuery,
+    nextBookmarkChunkSize,
+    normalizeBookmarkQuery,
+    queryBookmarks
+} from "../utils/bookmarkFilters";
+import { readListSettings } from "../utils/listSettings";
+import { getActiveNhentaiTabId } from "../preview/activeTabGallery";
+import { groupIdsBySite, QueueStartDeps, startQueueDownload } from "./queueStart";
+import { BookmarkRowDeps, buildBookmarkRow, statusLabel } from "./queueRows";
+import { BackupDeps, exportBackupFile, importBackupFile } from "./backupIO";
+import { mergeHistoryRows, MergedHistoryRow } from "./historyMerge";
 import {
     cacheStats,
     clearThumbCache,
@@ -657,80 +688,50 @@ function renderWatchBar(): void {
     bar.appendChild(status);
 }
 
-// ------------------------------------------------------------- stubs
-
-function renderStubCounts(): void {
-    try {
-        chrome.storage.local.get(["bookmarkQueue"], (elems: any) => {
-            const queue = elems && elems.bookmarkQueue;
-            const queued = Array.isArray(queue)
-                ? queue.length
-                : (queue && Array.isArray(queue.items)) ? queue.items.length : null;
-            const bookmarkLine = $("bookmarkStubCount");
-            if (bookmarkLine) bookmarkLine.textContent = "Live count: " + (queued === null ? "…" : queued.toLocaleString() + " bookmarked titles waiting in the queue store.");
-        });
-    } catch (_) {
-        // No storage in this context; the stub's static copy still explains.
-    }
-}
-
 // ------------------------------------------------------------- history
-
-/** Download-history keys, for the ✓ badge. Best-effort: history is optional context. */
-function downloadedKeySet(): Promise<Set<string>> {
-    return new Promise((resolve) => {
-        try {
-            chrome.storage.local.get({ [DOWNLOAD_HISTORY_KEY]: {} }, (elems: any) => {
-                const history = elems && elems[DOWNLOAD_HISTORY_KEY];
-                const keys = new Set<string>();
-                if (history && typeof history === "object") {
-                    for (const key of Object.keys(history)) keys.add(key);
-                }
-                resolve(keys);
-            });
-        } catch (_) {
-            resolve(new Set());
-        }
-    });
-}
 
 let visitedShown = VISITED_WINDOW;
 
 async function renderVisited(): Promise<void> {
     const list = $("visitedList");
     const counts = $("historyCounts");
-    let entries: VisitedEntry[] = [];
-    let total = 0;
+    // §5 History rail (phase 5): ONE list from two stores — the visited log
+    // and the download history — through the shared pure merge
+    // (historyMerge.ts, tested). A download with no visit still appears
+    // (queue-paste downloads never visit), and the ✓ means the file is
+    // really there, regardless of a visit.
+    let visits: VisitedEntry[] = [];
+    let history: any = {};
     try {
-        entries = await listVisits(visitedShown);
-        total = await countVisits();
-    } catch (error: any) {
-        counts.textContent = "The visited log could not be read: " + (error && error.message ? error.message : String(error));
-        list.textContent = "";
-        return;
-    }
-    const downloaded = await downloadedKeySet();
-    let downloadCount = 0;
+        visits = await listAllVisits();
+    } catch (_) { /* an unreadable log merges as empty */ }
     try {
-        downloadCount = await new Promise((resolve) => {
+        history = await new Promise((resolve) => {
             try {
                 chrome.storage.local.get({ [DOWNLOAD_HISTORY_KEY]: {} }, (elems: any) => {
-                    const history = elems && elems[DOWNLOAD_HISTORY_KEY];
-                    resolve(history && typeof history === "object" ? Object.keys(history).length : 0);
+                    resolve(elems && elems[DOWNLOAD_HISTORY_KEY] ? elems[DOWNLOAD_HISTORY_KEY] : {});
                 });
             } catch (_) {
-                resolve(0);
+                resolve({});
             }
         });
-    } catch (_) { /* the count line just omits it */ }
-    counts.textContent = total === 0
-        ? "Nothing recorded yet — open a gallery page on a supported site and it lands here."
-        : total.toLocaleString() + " visited titles recorded (" + Math.min(total, visitedShown).toLocaleString() + " shown) · " + downloadCount.toLocaleString() + " downloads in history.";
+    } catch (_) { /* history is optional context for this list */ }
+    const merged: MergedHistoryRow[] = mergeHistoryRows(visits, history);
+    const visitedTotal = merged.filter((row) => row.lastVisited !== null).length;
+    const downloadedTotal = merged.filter((row) => row.downloaded).length;
+    const ghostTotal = merged.filter((row) => row.downloaded && row.lastVisited === null).length;
+    counts.textContent = merged.length === 0
+        ? "Nothing recorded yet — open a gallery page on a supported site and it lands here; finished downloads appear too."
+        : merged.length.toLocaleString() + " titles · " + visitedTotal.toLocaleString() + " visited · "
+            + downloadedTotal.toLocaleString() + " downloaded ✓"
+            + (ghostTotal > 0 ? " (" + ghostTotal.toLocaleString() + " downloaded without a visit)" : "")
+            + " · " + Math.min(merged.length, visitedShown).toLocaleString() + " shown.";
     list.textContent = "";
-    for (const entry of entries) {
+    for (const entry of merged.slice(0, visitedShown)) {
         const row = document.createElement("div");
         row.className = "row";
-        const cover = coverElement(entry.site, "", undefined, entry.title || entry.key, true);
+        const cover = document.createElement("div");
+        cover.className = "coverSmall coverBox";
         if (entry.cover) {
             // The visit stored its own cover URL; render it directly.
             const img = document.createElement("img");
@@ -741,36 +742,75 @@ async function renderVisited(): Promise<void> {
             img.addEventListener("error", () => img.remove());
             wireThumbSource(img, entry.cover);
             cover.appendChild(img);
-            const initials = document.createElement("span");
-            initials.setAttribute("aria-hidden", "true");
-            initials.textContent = placeholderInitials(entry.title || entry.key);
-            cover.appendChild(initials);
         }
+        const initials = document.createElement("span");
+        initials.setAttribute("aria-hidden", "true");
+        initials.textContent = placeholderInitials(entry.title || entry.key);
+        cover.appendChild(initials);
         row.appendChild(cover);
+
         const body = document.createElement("div");
         body.className = "rowBody";
         const title = document.createElement("p");
         title.className = "rowTitle";
-        title.textContent = entry.title || entry.key;
+        title.textContent = entry.title || entry.site + ":" + entry.id;
         body.appendChild(title);
         const line = document.createElement("p");
         line.className = "hint";
-        line.textContent = entry.site + " · " + entry.id + " · visited " + (entry.visitCount === 1 ? "once" : entry.visitCount + " times") +
-            " · last " + formatDate(Math.floor(entry.lastVisited / 1000));
+        const bits: string[] = [entry.site + " · " + entry.id];
+        if (entry.lastVisited !== null) {
+            bits.push("visited " + (entry.visitCount === 1 ? "once" : entry.visitCount + " times")
+                + " · last " + formatDate(Math.floor(entry.lastVisited / 1000)));
+        } else {
+            bits.push("downloaded without a visit");
+        }
+        line.textContent = bits.join(" · ");
         body.appendChild(line);
         row.appendChild(body);
-        if (downloaded.has(entry.key)) {
+
+        if (entry.downloaded) {
             const mark = document.createElement("span");
             mark.className = "downloadedMark";
             mark.textContent = "✓ downloaded";
-            mark.title = "This title finished downloading (download history)";
+            mark.title = entry.artifact !== ""
+                ? "This title finished downloading: " + entry.artifact
+                : "This title finished downloading (download history)";
             row.appendChild(mark);
         }
+        // One-click Bookmark (§5 History rail): sends the visited title to the
+        // queue and resolves its metadata through the open site tab, exactly
+        // like the paste box. The row keeps its button state locally.
+        const actions = document.createElement("div");
+        actions.className = "buttons";
+        const bookmarkButton = document.createElement("button");
+        bookmarkButton.type = "button";
+        bookmarkButton.className = "secondary";
+        bookmarkButton.textContent = "Bookmark";
+        bookmarkButton.title = "Add this title to the bookmark queue (the Queue section manages it)";
+        bookmarkButton.addEventListener("click", () => {
+            bookmarkButton.disabled = true;
+            // Composite key: the worker splits it into site + id, so a
+            // non-nhentai visit lands on its own site (house siteKeys rule).
+            sendWorker({
+                action: "bookmarkAdd",
+                items: [{ id: composeGalleryKey(entry.id, entry.site), source: "paste" as const, sourceUrl: "" }]
+            }).then((response) => {
+                if (response === null) {
+                    bookmarkButton.disabled = false;
+                    bookmarkButton.title = "The extension worker did not answer";
+                    return;
+                }
+                bookmarkButton.textContent = "Queued ✓";
+                void sendWorker({ action: "bookmarkEnrich", ids: [composeGalleryKey(entry.id, entry.site)] });
+            });
+        });
+        actions.appendChild(bookmarkButton);
+        row.appendChild(actions);
         list.appendChild(row);
     }
     const more = $("visitedMore") as HTMLButtonElement;
-    more.hidden = total <= visitedShown;
-    more.textContent = "Show " + Math.min(VISITED_WINDOW, Math.max(0, total - visitedShown)) + " more";
+    more.hidden = merged.length <= visitedShown;
+    more.textContent = "Show " + Math.min(VISITED_WINDOW, Math.max(0, merged.length - visitedShown)) + " more";
 }
 
 // ------------------------------------------------------------- settings
@@ -1037,11 +1077,12 @@ function wireRail(): void {
         for (const section of Array.from(document.querySelectorAll<HTMLElement>("main > section[data-name]"))) {
             section.hidden = section.dataset.name !== name;
         }
-        if (name === "bookmarks") renderStubCounts();
+        if (name === "bookmarks") renderBookmarkGrid();
         if (name === "history") {
             visitedShown = VISITED_WINDOW;
             void renderVisited();
         }
+        if (name === "queue") renderQueue();
         if (name === "settings") {
             renderSourceList();
             renderWatchSettings();
@@ -1383,9 +1424,854 @@ function boot(): void {
     wireRail();
     wireBrowse();
     wireSettings();
-    renderStubCounts();
+    // Phase 5 (§4): the queue manager, the bookmarks grid and the backups
+    // section, plus the shared queue state they all render from.
+    wireQueue();
+    wireBookmarkGrid();
+    wireBackups();
+    initBookmarkQueueState();
+    void refreshQueueHistoryMarks();
     loadWatches().then(() => renderWatchBar());
     reloadFromStore();
+    // The panel hands over to library.html#queue (its "Open the full queue"
+    // button): land directly on that rail section.
+    const hash = (location.hash || "").replace("#", "");
+    if (hash !== "") {
+        const target = document.querySelector<HTMLButtonElement>("#rail button[data-section='" + hash + "']");
+        if (target !== null) {
+            target.click();
+        }
+    }
+}
+
+function renderStubCounts(): void {
+    // §4 (phase 5): the stub became the real Bookmarks grid; the live count
+    // line renders from the shared queue state (initBookmarkQueueState).
+    renderBookmarkGrid();
+}
+
+// ============================================================= phase 5 (§4)
+//
+// The panel's management surface moved here: the full Queue manager (search,
+// filters, drag-reorder, bulk selection, paste-bulk) and the Bookmarks grid.
+// Both read ONE state snapshot (the worker-owned bookmark queue, fetched once
+// and kept fresh by the worker's bookmarkChanged broadcasts) and render
+// through the SHARED row builders in queueRows.ts, so panel and library can
+// never diverge. The panel itself slimmed to the "now" view (downloading /
+// failed + paste), keeping progress visible mid-browse.
+//
+// ---------------------------------------------------------------------------
+
+// The worker is the single writer; every mutation is a message (same rule the
+// panel has always followed).
+function sendWorker(message: any): Promise<any> {
+    return new Promise((resolve) => {
+        try {
+            chrome.runtime.sendMessage(message, (response: any) => {
+                try { void chrome.runtime.lastError; } catch (_) { /* no runtime */ }
+                resolve(response || null);
+            });
+        } catch (_) {
+            resolve(null);
+        }
+    });
+}
+
+let bookmarkState: BookmarkState = emptyBookmarkState();
+let queueHistoryKeys: string[] = []; // composite keys the history really records
+let queueHistoryMap: any = {};
+let queueHistoryRefresh = 0;
+
+// Queue manager view state. The query is deliberately NOT persisted (the
+// panel's rule since item 68: a forgotten search that hides rows is a nastier
+// surprise than retyping one).
+let queueQuery: BookmarkQuery = Object.assign({}, BOOKMARK_QUERY_DEFAULTS);
+let queueShownRows: number = BOOKMARK_PAGE_SIZE;
+let queueIncludeAlready = false;
+let queueDraggingId: string | null = null;
+let queueBuilt = false;
+
+// Bookmarks grid view state (the favorites view over the same store).
+let gridQuery: BookmarkQuery = Object.assign({}, BOOKMARK_QUERY_DEFAULTS);
+let gridShownRows: number = 24;
+
+function applyBookmarkState(raw: any): void {
+    bookmarkState = raw ? normalizeBookmarkState(raw) : emptyBookmarkState();
+    renderQueue();
+    renderBookmarkGrid();
+}
+
+/** Read the queue once at boot; the broadcast listener keeps it fresh. */
+function initBookmarkQueueState(): void {
+    sendWorker({ action: "bookmarkGet" }).then((response) => {
+        bookmarkState = response && response.state ? normalizeBookmarkState(response.state) : emptyBookmarkState();
+        renderQueue();
+        renderBookmarkGrid();
+    });
+}
+
+/** The ✓ marks come from history; the worker confirms the files still exist
+    with the same on-disk check the batch skip guard uses. */
+function refreshQueueHistoryMarks(): Promise<void> {
+    const refresh = ++queueHistoryRefresh;
+    return new Promise<void>((resolve) => {
+        try {
+            chrome.storage.local.get({ [DOWNLOAD_HISTORY_KEY]: {} }, (elems: any) => {
+                const stored = elems && elems[DOWNLOAD_HISTORY_KEY] ? elems[DOWNLOAD_HISTORY_KEY] : {};
+                sendWorker({ action: "historyPresent" }).then((reply) => {
+                    if (refresh !== queueHistoryRefresh) {
+                        resolve(); // a later storage event has already begun a new read
+                        return;
+                    }
+                    queueHistoryMap = stored;
+                    queueHistoryKeys = reply && reply.result === "success" && Array.isArray(reply.ids)
+                        ? reply.ids.filter((id: any) => typeof id === "string" && Object.prototype.hasOwnProperty.call(stored, id))
+                        : []; // worker unreachable: never claim a file exists
+                    resolve();
+                });
+            });
+        } catch (_) {
+            queueHistoryKeys = [];
+            queueHistoryMap = {};
+            resolve();
+        }
+    }).then(() => {
+        renderQueue();
+        renderBookmarkGrid();
+        void renderVisited();
+    });
+}
+
+const queueStartDeps: QueueStartDeps = {
+    send: sendWorker,
+    notice: (text: string, isError?: boolean) => queueNotice(text, isError === true),
+    resolveTabId: getActiveNhentaiTabId,
+    readListSettings: () => readListSettings()
+};
+
+async function queueDownloadOne(item: BookmarkItem): Promise<void> {
+    const titles: Record<string, string> = {};
+    titles[item.id] = item.title !== "" ? item.title : item.id;
+    await startQueueDownload(queueStartDeps, [{ site: item.site, titles: titles }], true);
+}
+
+function queueNotice(text: string, isError: boolean = false): void {
+    const notice = $("queueNotice");
+    notice.textContent = text;
+    notice.className = "hint" + (isError ? " bad" : "");
+    notice.hidden = text === "";
+    if (queueNoticeTimer !== null) {
+        clearTimeout(queueNoticeTimer);
+    }
+    if (text !== "") {
+        queueNoticeTimer = setTimeout(() => {
+            notice.textContent = "";
+            notice.hidden = true;
+        }, 6000);
+    }
+}
+let queueNoticeTimer: any = null;
+
+const queueRowDeps = (): BookmarkRowDeps => ({
+    send: sendWorker,
+    applyState: applyBookmarkState,
+    downloadOne: queueDownloadOne,
+    historyKeys: queueHistoryKeys,
+    historyMap: queueHistoryMap,
+    dragging: {
+        get: () => queueDraggingId,
+        set: (id: string | null) => { queueDraggingId = id; }
+    },
+    reorder: (movingId: string, targetId: string) => {
+        const targetIndex = bookmarkState.items.map((candidate) => candidate.id).indexOf(targetId);
+        if (targetIndex === -1) {
+            return;
+        }
+        sendWorker({ action: "bookmarkReorder", id: movingId, toIndex: targetIndex }).then((response) => {
+            if (response && response.state) {
+                applyBookmarkState(response.state);
+            }
+        });
+    }
+});
+
+function buildQueueChrome(container: HTMLElement): void {
+    container.textContent = "";
+
+    const notice = document.createElement("p");
+    notice.id = "queueNotice";
+    notice.className = "hint";
+    notice.hidden = true;
+    container.appendChild(notice);
+
+    // Paste box, full/bulk (§4: the panel keeps the small one).
+    const pasteBox = document.createElement("div");
+    pasteBox.className = "queuePasteBox";
+
+    const pasteLabel = document.createElement("label");
+    pasteLabel.textContent = "Paste gallery ids or links (bulk)";
+    pasteLabel.htmlFor = "queuePaste";
+    pasteBox.appendChild(pasteLabel);
+
+    const paste = document.createElement("textarea");
+    paste.id = "queuePaste";
+    paste.rows = 3;
+    paste.addEventListener("paste", (event: ClipboardEvent) => {
+        const data = event.clipboardData ? event.clipboardData.getData("text") : "";
+        if (data && data.trim().length > 0) {
+            event.preventDefault();
+            paste.value = data.trim();
+        }
+    });
+    pasteBox.appendChild(paste);
+
+    const pasteHint = document.createElement("small");
+    pasteHint.textContent = "Accepts 366224, https://nhentai.net/g/366224/, /v/366224, ranges like 366220-366224, mixed and separated by commas, spaces or new lines.";
+    pasteBox.appendChild(pasteHint);
+
+    const pasteActions = document.createElement("div");
+    pasteActions.className = "buttons";
+    const addButton = document.createElement("button");
+    addButton.type = "button";
+    addButton.className = "secondary";
+    addButton.textContent = "Add to queue";
+    addButton.title = "Bookmark every id in the box; titles and covers resolve in the background";
+    addButton.addEventListener("click", () => { void queueAddPasted(false); });
+    pasteActions.appendChild(addButton);
+    const nowButton = document.createElement("button");
+    nowButton.type = "button";
+    nowButton.className = "secondary";
+    nowButton.textContent = "Download now";
+    nowButton.title = "Download every id in the box immediately, without bookmarking it";
+    nowButton.addEventListener("click", () => { void queueAddPasted(true); });
+    pasteActions.appendChild(nowButton);
+    pasteBox.appendChild(pasteActions);
+    container.appendChild(pasteBox);
+
+    // Toolbar: search, state, date, site, select all/none, include-already,
+    // clear — the panel's manager verbatim, on the wide surface.
+    const toolbar = document.createElement("div");
+    toolbar.className = "queueToolbar";
+
+    const search = document.createElement("input");
+    search.type = "search";
+    search.id = "queueSearch";
+    search.className = "nhdwBmSearch";
+    search.placeholder = "Search titles, ids, tags";
+    search.title = "Type part of a title, an id (240001) or a tag (artist:someone). Every word must match.";
+    (search as any).setAttribute("aria-label", "Search bookmarks");
+    search.addEventListener("input", () => {
+        queueQuery = normalizeBookmarkQuery(Object.assign({}, queueQuery, { text: (search as HTMLInputElement).value }));
+        queueShownRows = BOOKMARK_PAGE_SIZE;
+        renderQueue();
+    });
+    toolbar.appendChild(search);
+
+    const siteSelect = document.createElement("select");
+    siteSelect.id = "queueSiteFilter";
+    siteSelect.className = "nhdwBmQuerySelect";
+    siteSelect.title = "Show only the bookmarks of one site";
+    (siteSelect as any).setAttribute("aria-label", "Filter bookmarks by site");
+    for (const site of [SITE_FILTER_ALL].concat(bookmarkFilterSites())) {
+        const option = document.createElement("option");
+        option.value = site;
+        option.textContent = site === SITE_FILTER_ALL ? "All sites" : site;
+        siteSelect.appendChild(option);
+    }
+    siteSelect.addEventListener("change", () => {
+        const value = normalizeBookmarkSiteFilter((siteSelect as HTMLSelectElement).value);
+        queueQuery = normalizeBookmarkQuery(Object.assign({}, queueQuery, { site: value }));
+        queueShownRows = BOOKMARK_PAGE_SIZE;
+        renderQueue();
+    });
+    toolbar.appendChild(siteSelect);
+
+    const statusSelect = document.createElement("select");
+    statusSelect.id = "queueStatusFilter";
+    statusSelect.className = "nhdwBmQuerySelect";
+    statusSelect.title = "Show only rows in one recorded state";
+    (statusSelect as any).setAttribute("aria-label", "Filter bookmarks by state");
+    for (const option of [
+        { value: "all", label: "Any state" },
+        { value: "saved", label: "Not downloaded" },
+        { value: "selected", label: "Ticked" },
+        // "done" = in the download history (the green check), not row status.
+        { value: "done", label: "Downloaded \u2713" },
+        { value: "failed", label: "Failed" },
+        { value: "downloading", label: "Downloading" }
+    ]) {
+        const node = document.createElement("option");
+        node.value = option.value;
+        node.textContent = option.label;
+        statusSelect.appendChild(node);
+    }
+    statusSelect.addEventListener("change", () => {
+        queueQuery = normalizeBookmarkQuery(Object.assign({}, queueQuery, { status: (statusSelect as HTMLSelectElement).value }));
+        queueShownRows = BOOKMARK_PAGE_SIZE;
+        renderQueue();
+    });
+    toolbar.appendChild(statusSelect);
+
+    const dateSelect = document.createElement("select");
+    dateSelect.id = "queueDateFilter";
+    dateSelect.className = "nhdwBmQuerySelect";
+    dateSelect.title = "Show only rows added in one window";
+    (dateSelect as any).setAttribute("aria-label", "Filter bookmarks by date added");
+    for (const option of [
+        { value: "all", label: "Any date" },
+        { value: "today", label: "Added today" },
+        { value: "week", label: "Last 7 days" },
+        { value: "month", label: "Last 30 days" },
+        { value: "older", label: "Older than 30 days" }
+    ]) {
+        const node = document.createElement("option");
+        node.value = option.value;
+        node.textContent = option.label;
+        dateSelect.appendChild(node);
+    }
+    dateSelect.addEventListener("change", () => {
+        queueQuery = normalizeBookmarkQuery(Object.assign({}, queueQuery, { date: (dateSelect as HTMLSelectElement).value }));
+        queueShownRows = BOOKMARK_PAGE_SIZE;
+        renderQueue();
+    });
+    toolbar.appendChild(dateSelect);
+
+    // Item 66/68: with a query on, "all" means all of the MATCHING rows. The
+    // ids travel as composite keys, because a bare id reads as the default site.
+    const selectAll = document.createElement("button");
+    selectAll.type = "button";
+    selectAll.id = "queueSelectAll";
+    selectAll.className = "secondary";
+    selectAll.textContent = "Select all";
+    selectAll.addEventListener("click", () => {
+        const message: any = isDefaultBookmarkQuery(queueQuery)
+            ? { action: "bookmarkSelect", all: true, selected: true }
+            : { action: "bookmarkSelect", ids: bookmarkSelectionKeys(queryBookmarks(bookmarkState, queueQuery, Date.now(), queueHistoryKeys)), selected: true };
+        sendWorker(message).then((response) => {
+            if (response && response.state) {
+                applyBookmarkState(response.state);
+            }
+        });
+    });
+    toolbar.appendChild(selectAll);
+
+    const selectNone = document.createElement("button");
+    selectNone.type = "button";
+    selectNone.id = "queueSelectNone";
+    selectNone.className = "secondary";
+    selectNone.textContent = "Select none";
+    selectNone.addEventListener("click", () => {
+        const message: any = isDefaultBookmarkQuery(queueQuery)
+            ? { action: "bookmarkSelect", all: true, selected: false }
+            : { action: "bookmarkSelect", ids: bookmarkSelectionKeys(queryBookmarks(bookmarkState, queueQuery, Date.now(), queueHistoryKeys)), selected: false };
+        sendWorker(message).then((response) => {
+            if (response && response.state) {
+                applyBookmarkState(response.state);
+            }
+        });
+    });
+    toolbar.appendChild(selectNone);
+
+    const includeLabel = document.createElement("label");
+    includeLabel.className = "check";
+    includeLabel.title = "Also re-download titles the history already records";
+    const includeBox = document.createElement("input");
+    includeBox.type = "checkbox";
+    includeBox.addEventListener("change", () => { queueIncludeAlready = includeBox.checked; });
+    includeLabel.appendChild(includeBox);
+    includeLabel.appendChild(document.createTextNode(" include already downloaded"));
+    toolbar.appendChild(includeLabel);
+
+    const clearButton = document.createElement("button");
+    clearButton.type = "button";
+    clearButton.id = "queueClear";
+    clearButton.className = "secondary";
+    clearButton.textContent = "Clear list";
+    clearButton.title = "Forget every bookmark. Files already on disk are untouched.";
+    clearButton.addEventListener("click", () => {
+        if (bookmarkState.items.length === 0) {
+            return;
+        }
+        if (!window.confirm("Remove all " + bookmarkState.items.length + " bookmarks?\n\nFiles already downloaded stay on disk.")) {
+            return;
+        }
+        sendWorker({ action: "bookmarkClear" }).then((response) => {
+            if (response && response.state) {
+                applyBookmarkState(response.state);
+            }
+        });
+    });
+    toolbar.appendChild(clearButton);
+    container.appendChild(toolbar);
+
+    const list = document.createElement("div");
+    list.id = "queueList";
+    list.className = "nhdwBmList";
+    container.appendChild(list);
+
+    const footer = document.createElement("div");
+    footer.className = "queueFooter";
+    const downloadSelected = document.createElement("button");
+    downloadSelected.type = "button";
+    downloadSelected.id = "queueDownloadSelected";
+    // No class: the library's default button style IS the emphasized one
+    // (the Browse selection bar's "Send to queue" works the same way).
+    downloadSelected.title = "Download every ticked title, one file each, using the list-mode settings";
+    downloadSelected.addEventListener("click", () => { void queueDownloadSelection(); });
+    footer.appendChild(downloadSelected);
+    const footerHint = document.createElement("small");
+    footerHint.className = "hint";
+    footerHint.textContent = "One file per title, named by the list-mode template. The list downloads in this order — drag a row by its handle to change it. Re-download marks come from the download history; a green check means the file is really there.";
+    footer.appendChild(footerHint);
+    container.appendChild(footer);
+}
+
+async function queueAddPasted(downloadNow: boolean): Promise<void> {
+    const box = $("queuePaste") as HTMLTextAreaElement;
+    const parsed = parseGalleryInput(box.value);
+    if (parsed.ids.length === 0) {
+        queueNotice(parsed.rejected.length > 0
+            ? "No gallery ids found in: " + parsed.rejected.slice(0, 5).join(", ")
+            : "Paste gallery ids or links first.", true);
+        return;
+    }
+    const rejectedNote = parsed.rejected.length > 0 ? " (ignored " + parsed.rejected.length + " unreadable)" : "";
+    const truncatedNote = parsed.truncated ? " (list capped)" : "";
+
+    if (downloadNow) {
+        const groups = groupIdsBySite(parsed.ids);
+        box.value = "";
+        await startQueueDownload(queueStartDeps, groups, false);
+        return;
+    }
+    const items = parsed.ids.map((id) => ({ id: id, source: "paste" as const, sourceUrl: "" }));
+    const response = await sendWorker({ action: "bookmarkAdd", items: items });
+    if (response === null) {
+        queueNotice("The extension worker did not answer.", true);
+        return;
+    }
+    const added = Array.isArray(response.added) ? response.added.length : parsed.ids.length;
+    box.value = "";
+    const bookmarkedNote = "Bookmarked " + added + (added === 1 ? " title" : " titles") + rejectedNote + truncatedNote + ".";
+    queueNotice(bookmarkedNote + " Resolving titles\u2026");
+    const enriched = await sendWorker({ action: "bookmarkEnrich", ids: parsed.ids });
+    if (enriched && enriched.state) {
+        applyBookmarkState(enriched.state);
+    }
+    if (!enriched || enriched.result !== "success") {
+        queueNotice(bookmarkedNote + " Titles could not be resolved - the rows are still downloadable by id.", true);
+    } else if (enriched.skipped) {
+        queueNotice(bookmarkedNote + (enriched.resolved > 0 ? " Resolved " + enriched.resolved + (enriched.resolved === 1 ? " title." : " titles.") : "")
+            + " Open an nhentai.net tab to fill in the nhentai titles and covers.", true);
+    } else if (enriched.resolved === 0) {
+        queueNotice(bookmarkedNote + " No metadata came back - the site may be challenging this session. The rows are still downloadable by id.", true);
+    } else {
+        const missing = parsed.ids.length - enriched.resolved;
+        queueNotice(bookmarkedNote + " Resolved " + enriched.resolved + (enriched.resolved === 1 ? " title." : " titles.")
+            + (missing > 0 ? " " + missing + " still unresolved." : ""));
+    }
+}
+
+async function queueDownloadSelection(): Promise<void> {
+    const forced: string[] = queueIncludeAlready
+        ? bookmarkState.items.filter((item) => item.selected).map((item) => composeGalleryKey(item.id, item.site))
+        : [];
+    const plan = planBookmarkDownload(bookmarkState, queueHistoryKeys, forced);
+    if (plan.download.length === 0) {
+        if (plan.skip.length > 0) {
+            queueNotice("All " + plan.skip.length + " selected titles are already downloaded. Tick \"include already downloaded\" to fetch them again.", true);
+        } else {
+            queueNotice("Nothing selected.", true);
+        }
+        return;
+    }
+    const suffix = plan.skip.length > 0 ? " (" + plan.skip.length + " already downloaded skipped)" : "";
+    const siteCount = plan.bySite.filter((group) => group.download.length > 0).length;
+    queueNotice("Starting " + plan.download.length + (plan.download.length === 1 ? " title" : " titles")
+        + (siteCount > 1 ? " across " + siteCount + " sites" : "") + suffix + "\u2026");
+    await startQueueDownload(queueStartDeps, plan.bySite.map((group) => ({ site: group.site, titles: group.titles })), true, plan.skip.length);
+}
+
+function renderQueue(): void {
+    const list = $("queueList");
+    const counts = $("queueCounts");
+    if (list === null || counts === null) {
+        return;
+    }
+    const total = bookmarkState.items.length;
+    const selectedCount = bookmarkState.items.filter((item) => item.selected).length;
+    const doneCount = bookmarkState.items.filter((item) => item.status === "done").length;
+    counts.textContent = total + " bookmarked \u00b7 " + selectedCount + " selected \u00b7 " + doneCount + " done";
+
+    const queryActive = !isDefaultBookmarkQuery(queueQuery);
+    const matched = queryBookmarks(bookmarkState, queueQuery, Date.now(), queueHistoryKeys);
+    const visible = chunkBookmarkRows(matched, queueShownRows);
+    const querySummary = bookmarkQuerySummary(matched, queueHistoryKeys);
+    syncQueueSiteSelect();
+
+    const downloadButton = $("queueDownloadSelected") as HTMLButtonElement | null;
+    if (downloadButton !== null) {
+        downloadButton.disabled = selectedCount === 0;
+        downloadButton.textContent = selectedCount > 0
+            ? "Download " + selectedCount + " selected"
+            : "Download selected";
+        downloadButton.title = querySummary.alreadyDownloaded > 0
+            ? "Download every ticked title, one file each. " + querySummary.alreadyDownloaded
+                + " of the rows matching this view are already on disk - tick \"include already downloaded\" to fetch them again."
+            : "Download every ticked title, one file each, using the list-mode settings";
+    }
+    const selectAll = $("queueSelectAll");
+    if (selectAll !== null) {
+        selectAll.title = queryActive
+            ? "Tick every row this search and these filters match (" + matched.length + ")"
+            : "Tick every bookmark";
+    }
+    const selectNone = $("queueSelectNone");
+    if (selectNone !== null) {
+        selectNone.title = queryActive
+            ? "Untick every row this search and these filters match (" + matched.length + ")"
+            : "Untick every bookmark";
+    }
+
+    list.textContent = "";
+    if (total === 0) {
+        const empty = document.createElement("div");
+        empty.className = "nhdwBmEmpty";
+        empty.textContent = "Nothing bookmarked yet. Bookmark a card, paste ids above, or use the panel while browsing.";
+        list.appendChild(empty);
+        return;
+    }
+    if (matched.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "nhdwBmEmpty";
+        const narrowed = queueQuery.text !== "" || queueQuery.status !== "all" || queueQuery.date !== "all";
+        empty.textContent = narrowed
+            ? "No bookmark matches this search. Clear the search box, or set the state and date filters back to all, to see the whole list."
+            : "No bookmarks for " + queueQuery.site + " yet. Pick \"All sites\" to see the other "
+                + (total === 1 ? "title" : total + " titles") + ".";
+        list.appendChild(empty);
+        return;
+    }
+    const deps = queueRowDeps();
+    for (const item of visible) {
+        list.appendChild(buildBookmarkRow(item, deps));
+    }
+    if (visible.length < matched.length) {
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "nhdwBmMore";
+        more.textContent = "Show more (" + visible.length + " of " + matched.length + ")";
+        more.title = "Render the next " + BOOKMARK_PAGE_SIZE + " rows. The list stays this size however big the queue gets.";
+        more.addEventListener("click", () => {
+            queueShownRows = nextBookmarkChunkSize(queueShownRows, matched.length);
+            renderQueue();
+        });
+        list.appendChild(more);
+    }
+}
+
+// Item 66: the site <select> keeps its options for the whole life of the page;
+// a render only refreshes the counts and the current value.
+function syncQueueSiteSelect(): void {
+    const select = $("queueSiteFilter") as HTMLSelectElement | null;
+    if (select === null) {
+        return;
+    }
+    const counts = bookmarkSiteCounts(bookmarkState);
+    const sites = [SITE_FILTER_ALL].concat(bookmarkFilterSites());
+    const options: any = (select as any).options && (select as any).options.length
+        ? (select as any).options
+        : select.children;
+    for (let i = 0; i < options.length; i++) {
+        const option = options[i] as any;
+        const site = String(option.value);
+        if (sites.indexOf(site) === -1) {
+            continue;
+        }
+        const count = counts[site] || 0;
+        const name = site === SITE_FILTER_ALL ? "All sites" : site;
+        option.textContent = count > 0 ? name + " (" + count + ")" : name;
+    }
+    select.value = queueQuery.site;
+}
+
+function wireQueue(): void {
+    if (queueBuilt) {
+        return;
+    }
+    queueBuilt = true;
+    buildQueueChrome($("queueManager"));
+
+    // Live progress (§5 Queue rail: "live progress" plus the full list). The
+    // panel shows the same broadcast compactly; here it is a status line.
+    try {
+        chrome.runtime.onMessage.addListener((request: any) => {
+            if (request && request.action === "updateProgress") {
+                const line = $("queueProgress");
+                if (line === null) {
+                    return;
+                }
+                const name = typeof request.doujinshiName === "string" && request.doujinshiName !== ""
+                    ? request.doujinshiName
+                    : "download";
+                if (typeof request.progress === "number" && request.progress >= 100) {
+                    line.textContent = "Finished: " + name;
+                    line.hidden = false;
+                } else if (typeof request.retry === "string" && request.retry !== "") {
+                    line.textContent = "Retrying " + name + " \u2014 " + request.retry;
+                    line.hidden = false;
+                } else {
+                    const pct = typeof request.progress === "number" ? Math.floor(request.progress) + "%" : "\u2026";
+                    line.textContent = "Downloading " + name + " \u2014 " + pct
+                        + (request.isZipping ? " (packaging)" : "");
+                    line.hidden = false;
+                }
+                return;
+            }
+            if (request && request.action === "bookmarkChanged") {
+                if (request.state) {
+                    bookmarkState = normalizeBookmarkState(request.state);
+                }
+                renderQueue();
+                renderBookmarkGrid();
+            }
+        });
+    } catch (_) { /* no runtime: the boot-time read still paints the list */ }
+
+    // History changes tick the ✓ marks live.
+    try {
+        (chrome.storage as any).onChanged.addListener((changes: any, area: string) => {
+            if (area !== "local" || !changes || !changes[DOWNLOAD_HISTORY_KEY]) {
+                return;
+            }
+            void refreshQueueHistoryMarks();
+        });
+    } catch (_) { /* the boot-time read still marks rows */ }
+}
+
+// ------------------------------------------------- Bookmarks grid (§4/§5)
+
+const GRID_STATE_OPTIONS: Array<{ value: string; label: string }> = [
+    { value: "all", label: "Any state" },
+    { value: "saved", label: "Not downloaded" },
+    { value: "done", label: "Downloaded \u2713" },
+    { value: "failed", label: "Failed" },
+    { value: "downloading", label: "Downloading" }
+];
+
+function renderBookmarkGrid(): void {
+    const grid = $("bookmarkGrid");
+    const counts = $("bookmarkGridCounts");
+    if (grid === null || counts === null) {
+        return;
+    }
+    const total = bookmarkState.items.length;
+    const downloadedCount = bookmarkState.items.filter((item) => bookmarkIsDownloaded(item, queueHistoryKeys)).length;
+    counts.textContent = total === 0
+        ? "Nothing bookmarked yet."
+        : total + " bookmarked \u00b7 " + downloadedCount + " downloaded \u2713";
+
+    const matched = queryBookmarks(bookmarkState, gridQuery, Date.now(), queueHistoryKeys);
+    const visible = chunkBookmarkRows(matched, gridShownRows);
+    syncGridSiteSelect();
+
+    grid.textContent = "";
+    if (total === 0) {
+        const empty = document.createElement("p");
+        empty.className = "hint";
+        empty.textContent = "Bookmark a card on any supported site, paste ids in the Queue section, or turn on auto-capture in the panel's Settings. Bookmarked titles appear here as a favorites grid.";
+        grid.appendChild(empty);
+        return;
+    }
+    if (matched.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "hint";
+        const narrowed = gridQuery.text !== "" || gridQuery.status !== "all" || gridQuery.date !== "all";
+        empty.textContent = narrowed
+            ? "No bookmark matches this search. Clear the search box or set the state filter back to all."
+            : "No bookmarks for " + gridQuery.site + " yet. Pick \"All sites\" to see the other "
+                + (total === 1 ? "title" : total + " titles") + ".";
+        grid.appendChild(empty);
+        return;
+    }
+    for (const item of visible) {
+        grid.appendChild(buildBookmarkCard(item));
+    }
+    const more = $("bookmarkGridMore") as HTMLButtonElement;
+    more.hidden = visible.length >= matched.length;
+    more.textContent = "Show more (" + visible.length + " of " + matched.length + ")";
+}
+
+function buildBookmarkCard(item: BookmarkItem): HTMLElement {
+    const card = document.createElement("div");
+    card.className = "bookmarkCard";
+
+    const cover = document.createElement("div");
+    cover.className = "cover coverBox bookmarkCardCover";
+    if (item.thumbnail !== "") {
+        const img = document.createElement("img");
+        img.loading = "lazy";
+        img.referrerPolicy = "no-referrer";
+        img.alt = "";
+        img.addEventListener("load", () => cover.classList.add("coverLoaded"));
+        img.addEventListener("error", () => img.remove());
+        img.src = item.thumbnail;
+        cover.appendChild(img);
+    }
+    const initials = document.createElement("span");
+    initials.setAttribute("aria-hidden", "true");
+    initials.textContent = placeholderInitials(item.title !== "" ? item.title : "#" + item.id);
+    cover.appendChild(initials);
+    card.appendChild(cover);
+
+    const body = document.createElement("div");
+    body.className = "rowBody";
+    const title = document.createElement("p");
+    title.className = "rowTitle";
+    title.textContent = item.title !== "" ? item.title : "(untitled) " + item.id;
+    title.title = title.textContent;
+    body.appendChild(title);
+    const line = document.createElement("p");
+    line.className = "hint";
+    line.textContent = "#" + item.id + (item.pages > 0 ? " \u00b7 " + item.pages + (item.pages === 1 ? " page" : " pages") : "");
+    body.appendChild(line);
+    card.appendChild(body);
+
+    if (bookmarkIsDownloaded(item, queueHistoryKeys)) {
+        const mark = document.createElement("span");
+        mark.className = "downloadedMark";
+        mark.textContent = "\u2713";
+        mark.title = "Already downloaded (the history records this title)";
+        card.appendChild(mark);
+    }
+    const chip = document.createElement("span");
+    chip.className = "nhdwBmStatus nhdwBmStatusBadge-" + item.status;
+    chip.textContent = statusLabel(item);
+    card.appendChild(chip);
+
+    const actions = document.createElement("div");
+    actions.className = "buttons";
+    const downloadButton = document.createElement("button");
+    downloadButton.type = "button";
+    downloadButton.className = "secondary";
+    downloadButton.textContent = item.status === "downloading" ? "Cancel" : "Download";
+    downloadButton.title = item.status === "downloading"
+        ? "Cancel downloading this title"
+        : "Download just this title now, using the list-mode settings";
+    downloadButton.addEventListener("click", () => {
+        if (item.status === "downloading") {
+            sendWorker({ action: "cancelGallery", id: item.id, site: item.site });
+            return;
+        }
+        downloadButton.disabled = true;
+        queueDownloadOne(item).then(() => {
+            downloadButton.disabled = false;
+        });
+    });
+    actions.appendChild(downloadButton);
+    card.appendChild(actions);
+    return card;
+}
+
+function syncGridSiteSelect(): void {
+    const select = $("bookmarkGridSite") as HTMLSelectElement | null;
+    if (select === null) {
+        return;
+    }
+    const counts = bookmarkSiteCounts(bookmarkState);
+    const sites = [SITE_FILTER_ALL].concat(bookmarkFilterSites());
+    const options: any = (select as any).options && (select as any).options.length
+        ? (select as any).options
+        : select.children;
+    for (let i = 0; i < options.length; i++) {
+        const option = options[i] as any;
+        const site = String(option.value);
+        if (sites.indexOf(site) === -1) {
+            continue;
+        }
+        const count = counts[site] || 0;
+        const name = site === SITE_FILTER_ALL ? "All sites" : site;
+        option.textContent = count > 0 ? name + " (" + count + ")" : name;
+    }
+    select.value = gridQuery.site;
+}
+
+function wireBookmarkGrid(): void {
+    const search = $("bookmarkGridSearch") as HTMLInputElement;
+    let debounce: number | undefined;
+    search.addEventListener("input", (event) => {
+        window.clearTimeout(debounce);
+        debounce = window.setTimeout(() => {
+            gridQuery = normalizeBookmarkQuery(Object.assign({}, gridQuery, { text: (event.target as HTMLInputElement).value }));
+            gridShownRows = 24;
+            renderBookmarkGrid();
+        }, 200);
+    });
+    const siteSelect = $("bookmarkGridSite") as HTMLSelectElement;
+    for (const site of [SITE_FILTER_ALL].concat(bookmarkFilterSites())) {
+        const option = document.createElement("option");
+        option.value = site;
+        option.textContent = site === SITE_FILTER_ALL ? "All sites" : site;
+        siteSelect.appendChild(option);
+    }
+    siteSelect.addEventListener("change", () => {
+        gridQuery = normalizeBookmarkQuery(Object.assign({}, gridQuery, { site: (siteSelect as HTMLSelectElement).value }));
+        gridShownRows = 24;
+        renderBookmarkGrid();
+    });
+    const stateSelect = $("bookmarkGridState") as HTMLSelectElement;
+    for (const option of GRID_STATE_OPTIONS) {
+        const node = document.createElement("option");
+        node.value = option.value;
+        node.textContent = option.label;
+        stateSelect.appendChild(node);
+    }
+    stateSelect.addEventListener("change", () => {
+        gridQuery = normalizeBookmarkQuery(Object.assign({}, gridQuery, { status: (stateSelect as HTMLSelectElement).value }));
+        gridShownRows = 24;
+        renderBookmarkGrid();
+    });
+    $("bookmarkGridMore").addEventListener("click", () => {
+        gridShownRows += 24;
+        renderBookmarkGrid();
+    });
+}
+
+// ----------------------------------------------------- Backups (Item 52)
+
+let backupNoticeTimer: any = null;
+
+function backupNotice(text: string, isError: boolean): void {
+    const line = $("backupStatus");
+    line.textContent = text;
+    line.className = "hint" + (isError ? " bad" : "");
+    if (backupNoticeTimer !== null) {
+        clearTimeout(backupNoticeTimer);
+    }
+    if (text !== "") {
+        backupNoticeTimer = setTimeout(() => {
+            line.textContent = "";
+        }, 6000);
+    }
+}
+
+const backupDeps: BackupDeps = {
+    send: sendWorker,
+    notice: backupNotice,
+    getState: () => bookmarkState,
+    applyState: applyBookmarkState
+};
+
+function wireBackups(): void {
+    $("backupExport").addEventListener("click", (event) => {
+        void exportBackupFile(backupDeps, event.currentTarget as HTMLButtonElement);
+    });
+    $("backupImport").addEventListener("click", () => {
+        ($("backupImportFile") as HTMLInputElement).click();
+    });
+    $("backupImportFile").addEventListener("change", (event) => {
+        void importBackupFile(backupDeps, event.currentTarget as HTMLInputElement);
+    });
 }
 
 if (document.readyState === "loading") {

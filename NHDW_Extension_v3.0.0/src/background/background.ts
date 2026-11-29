@@ -14,6 +14,7 @@ import { ArchiveIdentity, archiveIdentityFromGalleryUrl } from "../utils/archive
 import * as cdnConfigService from "./cdnConfigService";
 import { installDownloadFilenameGuard, recordDownloadRequest } from "./downloadNaming";
 import { installDownloadCompletionTracker, completionTrackingAvailable, startBrowserDownload, awaitDownloadCompletion, cancelTrackedDownload } from "./downloadControl";
+import { downloadToRootFlag } from "../library/dataRoot";
 import { normalizeFormat, normalizeFormatOverride, resolveJobFormat, formatExtension, DownloadFormat } from "../utils/downloadFormats";
 // The worker OWNS the persistent download history (chrome.storage.local): it
 // reads it for the pipeline guard, writes it when jobs report success and
@@ -1096,7 +1097,16 @@ function resolveWorkerBatchOptions(options?: BatchJobOptions): Promise<BatchJobO
                 // both the relay path and the worker fallback resolve the same site.
                 if (typeof options.site === "string" && options.site !== "") merged.site = options.site;
             }
-            resolve(merged);
+            // §7.3: resolve the data-root redirect flag once per batch, HERE in
+            // the worker (the offscreen document has no chrome.storage and
+            // receives the resolved boolean in the relayed options instead).
+            downloadToRootFlag().then((toRoot) => {
+                merged.downloadToRoot = toRoot === true;
+                resolve(merged);
+            }).catch(() => {
+                merged.downloadToRoot = false;
+                resolve(merged);
+            });
         };
         readLocalApiSettings().then((localApi) => {
             try {
@@ -1130,6 +1140,22 @@ function readDownloadOptions(callback: (options: any) => void) {
     } catch (_) {
         callback(Object.assign({}, DOWNLOAD_OPTION_DEFAULTS, { apiKey: "", useServerArchive: false }));
     }
+}
+
+// §7.3: the relayed job's data-root redirect flag. The flag lives in
+// chrome.storage.local, which the offscreen document must never read — so the
+// WORKER resolves it once per job and it travels in the job options like every
+// other setting (item 72's rule: relay, never self-read, offscreen included).
+function readDownloadOptionsWithDestination(callback: (options: any) => void) {
+    readDownloadOptions((options) => {
+        downloadToRootFlag().then((toRoot) => {
+            options.downloadToRoot = toRoot === true;
+            callback(options);
+        }).catch(() => {
+            options.downloadToRoot = false;
+            callback(options);
+        });
+    });
 }
 
 // Messages from the offscreen document back to the service worker.
@@ -1529,7 +1555,7 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
         // no chrome.storage): set it before the relay, and the offscreenIdle
         // / goBack handlers clear it when the job is over.
         const startRelayedJob = (relayedMessage: any) => {
-            readDownloadOptions((options) => {
+            readDownloadOptionsWithDestination((options) => {
                 // One shared format registry: list mode, single-title mode and
                 // the in-page card controls all send the same values, and the
                 // retired "folder" format still maps to PDF.

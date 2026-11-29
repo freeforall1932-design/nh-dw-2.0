@@ -18,7 +18,7 @@ export { sanitizeArtifactFilename };
 
 export default class Downloader
 {
-    constructor(jsonTmp: any, path: string, errorCallback: Function, progressCallback: Function, name: string, zip: typeof JSZip, downloadName: string | null, signal: AbortSignal | null = null, source: GallerySource = clearnetSource, settings: { useZip?: string; maxConcurrentDownloads?: number | string; rawMaxConcurrent?: number | string; archiveLayout?: string; apiKey?: string | null; useServerArchive?: boolean; archiveIdentity?: ArchiveIdentity | null; rawMasterFolder?: string; archiveMasterFolder?: string; mirrorFallback?: boolean } = {})
+    constructor(jsonTmp: any, path: string, errorCallback: Function, progressCallback: Function, name: string, zip: typeof JSZip, downloadName: string | null, signal: AbortSignal | null = null, source: GallerySource = clearnetSource, settings: { useZip?: string; maxConcurrentDownloads?: number | string; rawMaxConcurrent?: number | string; archiveLayout?: string; apiKey?: string | null; useServerArchive?: boolean; archiveIdentity?: ArchiveIdentity | null; rawMasterFolder?: string; archiveMasterFolder?: string; mirrorFallback?: boolean; downloadToRoot?: boolean } = {})
     {
         this.progressCallback = progressCallback;
         this.#errorCallback = errorCallback;
@@ -569,10 +569,16 @@ export default class Downloader
             // The ROOT itself: the artifact filename already carries the
             // archive master folder ("NHDW/Title.zip"), so the folder
             // structure inside the data root mirrors Downloads exactly.
-            // The flag is read per instance, guarded — no flag/no storage
-            // (node VM, offscreen relay) resolves null and the browser path
-            // stays byte-for-byte unchanged.
-            this.#rootDirPromise = downloadToRootFlag()
+            // Item 72's rule: the flag arrives in the settings when a job is
+            // relayed to the offscreen document (the worker resolves it per
+            // job and the offscreen document must NEVER read chrome.storage
+            // itself — e2e-offscreen guards this). A worker-side job leaves
+            // it undefined and reads the flag here, in the service worker.
+            const explicit = this.#settings ? this.#settings.downloadToRoot : undefined;
+            const flag = typeof explicit === "boolean"
+                ? Promise.resolve(explicit)
+                : downloadToRootFlag().catch(() => false);
+            this.#rootDirPromise = flag
                 .then((on) => (on ? resolveRootDir("") : null))
                 .catch(() => null);
         }
@@ -1165,7 +1171,7 @@ export default class Downloader
     // a relay, because chrome.downloads is not exposed in offscreen documents
     // (only chrome.runtime is).
     saveUrl: ((url: string, filename: string, requireCompletion?: boolean) => Promise<void>) | null = null;
-    #settings: { useZip?: string; maxConcurrentDownloads?: number | string; rawMaxConcurrent?: number | string; archiveLayout?: string; apiKey?: string | null; useServerArchive?: boolean; archiveIdentity?: ArchiveIdentity | null; archiveMasterFolder?: string; mirrorFallback?: boolean };
+    #settings: { useZip?: string; maxConcurrentDownloads?: number | string; rawMaxConcurrent?: number | string; archiveLayout?: string; apiKey?: string | null; useServerArchive?: boolean; archiveIdentity?: ArchiveIdentity | null; archiveMasterFolder?: string; mirrorFallback?: boolean; downloadToRoot?: boolean };
     // "flat" = this gallery owns the whole archive (pages at the root);
     // "nested" = shared batch archive (one folder per gallery inside).
     #archiveLayout: string = "nested";

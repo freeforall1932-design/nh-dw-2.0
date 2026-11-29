@@ -6,6 +6,7 @@
   <title>Library — NHDW</title>
   <link rel="stylesheet" href="css/theme.css">
   <link rel="stylesheet" href="css/library.css">
+  <link rel="stylesheet" href="css/queueRows.css">
   <script src="js/library.js" defer></script>
 </head>
 <body>
@@ -65,14 +66,21 @@
 
     <section data-name="bookmarks" hidden aria-labelledby="bookmarksHeading">
       <h1 id="bookmarksHeading">Bookmarks</h1>
-      <p id="bookmarkStubCount" class="hint">Live count: …</p>
-      <p>The bookmark manager — search, state and date filters, re-download marks, the 200-row window — moves here from the panel in the panel slim-down phase (INDEXER_PLAN.md §4). Until then the panel's Bookmark tab stays the full list; nothing is duplicated or lost.</p>
+      <p id="bookmarkGridCounts" class="hint">Reading the bookmark queue…</p>
+      <p class="hint">Your saved titles (the bookmark queue) as a favorites grid. Search and state filters are a view — nothing is rewritten. Reorder handles, bulk selection and per-row management live in the Queue section; both views render the same rows.</p>
+      <div class="queueToolbar">
+        <input id="bookmarkGridSearch" type="search" class="nhdwBmSearch" placeholder="Search titles, ids, tags" aria-label="Search bookmarks">
+        <select id="bookmarkGridSite" class="nhdwBmQuerySelect" aria-label="Filter bookmarks by site"></select>
+        <select id="bookmarkGridState" class="nhdwBmQuerySelect" aria-label="Filter bookmarks by state"></select>
+      </div>
+      <div id="bookmarkGrid" class="bookmarkGrid"></div>
+      <button id="bookmarkGridMore" type="button" class="secondary" hidden>Show more</button>
     </section>
 
     <section data-name="history" hidden aria-labelledby="historyHeading">
       <h1 id="historyHeading">History</h1>
       <p id="historyCounts" class="hint">Reading the visited log…</p>
-      <p class="hint">A visited title is recorded once per gallery-page load on a supported site (panel-only Tailspace is not visited-tracked yet). ✓ marks titles that finished downloading; the download history itself is untouched by Clear. The log lives in the extension's IndexedDB — never the small chrome.storage.</p>
+      <p class="hint">Visited titles (recorded once per gallery-page load on a supported site) merged with the download history: ✓ marks a finished artifact regardless of a visit, and a download with no visit still appears. One-click Bookmark sends a visited title to the queue. The download history itself is untouched by Clear.</p>
       <div id="visitedList" class="rowsList"></div>
       <div class="buttons">
         <button id="visitedMore" type="button" class="secondary" hidden>Show more</button>
@@ -82,7 +90,10 @@
 
     <section data-name="queue" hidden aria-labelledby="queueHeading">
       <h1 id="queueHeading">Queue</h1>
-      <p>Live progress stays in the panel (it is the "right now" surface); the full draggable list, retry-failed and bulk operations move here in the panel slim-down phase. Send-to-queue from Browse connects when queue integration lands.</p>
+      <p id="queueProgress" class="hint" hidden></p>
+      <p id="queueCounts" class="hint">Reading the bookmark queue…</p>
+      <p class="hint">The full bookmark queue: the list order is the download order (drag a row by its handle to change it), search and filters are a view, and Download selected fetches every ticked title one file each. Live progress also stays visible in the panel.</p>
+      <div id="queueManager"></div>
     </section>
 
     <section data-name="settings" hidden aria-labelledby="settingsHeading">
@@ -122,6 +133,14 @@
       <label>Average MB per page <input id="avgMbPerPage" type="number" min="1" max="1000" step="1"></label>
       <p class="hint">Used for the rough size estimate in the selection bar — not a promise about any one title. The panel's download history is a better source for what your mirrors actually average.</p>
       <p id="storageUsage" class="hint"></p>
+      <h2>Backups</h2>
+      <div class="buttons">
+        <button id="backupExport" type="button" class="secondary">Export backup</button>
+        <input id="backupImportFile" type="file" accept=".json,application/json" style="display:none">
+        <button id="backupImport" type="button" class="secondary">Import backup</button>
+      </div>
+      <p id="backupStatus" class="hint" role="status" aria-live="polite"></p>
+      <p class="hint">One JSON file carries the bookmark queue, the download history, the watches, the visited log and the dead marks. Import MERGES, never replaces: rows already here keep their status and file name, and this machine's records win. The panel's backup buttons moved here in the slim-down (INDEXER_PLAN.md §4).</p>
       <h2>Thumbnail cache</h2>
       <label>Thumbnail source <select id="thumbMode">
         <option value="cached">Cached — instant covers, works offline (live fallback)</option>
