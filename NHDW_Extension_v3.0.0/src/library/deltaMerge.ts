@@ -16,7 +16,7 @@
 //
 // IMPORTANT CONTEXT RULE: pure module — no chrome.*, no document.
 
-import { GalleryRow, IndexFormatError, IndexMeta, IndexTag, ParsedIndex, ROW, serializeIndex } from "./indexFormat";
+import { GalleryRow, IndexFormatError, IndexMeta, IndexTag, ParsedIndex, ROW } from "./indexFormat";
 
 export function mergeParsedIndexes(base: ParsedIndex, delta: ParsedIndex): ParsedIndex {
     if (!base || !delta) {
@@ -102,7 +102,3 @@ export function mergeParsedIndexes(base: ParsedIndex, delta: ParsedIndex): Parse
     return { meta, tags, rows };
 }
 
-/** Fold a delta into the base and return the full §2 text to store. */
-export function applyDeltaText(baseText: string, deltaText: string, parse: (text: string) => ParsedIndex): string {
-    return serializeIndex(mergeParsedIndexes(parse(baseText), parse(deltaText)));
-}

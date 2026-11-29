@@ -33,6 +33,16 @@ export const WATCH_LAST_AUTO_REFRESH_STORAGE = "libraryWatchesLastAutoRefresh";
 export const WATCH_AUTO_REFRESH_ALARM = "nhdwWatchAutoRefresh";
 export const WATCH_AUTO_REFRESH_PERIOD_MIN = 60;
 
+/** §9: is a walk due? Pure, so the race between the alarm nudge, the tab
+    open and the settings toggle all decide the same way. An absent/garbage
+    stamp is due (nothing ever ran); a stamp within the period is not. */
+export function isAutoRefreshDue(lastStamp: unknown, now: number, periodMinutes: number = WATCH_AUTO_REFRESH_PERIOD_MIN): boolean {
+    if (typeof lastStamp !== "number" || !Number.isFinite(lastStamp) || lastStamp <= 0) {
+        return true;
+    }
+    return now - lastStamp >= periodMinutes * 60 * 1000;
+}
+
 /** Safety cap: pages walked per tag per refresh (per_page=100 → 5000 scan). */
 export const MAX_PAGES_PER_TAG = 50;
 /** Listing page size: the documented maximum (API_V2.md, per_page 1–100). */

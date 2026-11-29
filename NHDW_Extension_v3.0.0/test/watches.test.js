@@ -12,6 +12,7 @@ const {
     Watch,
     cardToRefreshRow,
     createWatch,
+    isAutoRefreshDue,
     mergeRefreshRows,
     newKeysForWatch,
     refreshStep,
@@ -302,5 +303,29 @@ describe("download save-as bypass (§7)", () => {
 
     it("names its storage key", () => {
         assert.strictEqual(BYPASS_SAVE_AS_STORAGE, "bypassSaveAs");
+    });
+});
+
+describe("watch auto-refresh due rule (§9)", () => {
+    const HOUR = 60 * 60 * 1000;
+    const now = 1_800_000_000_000;
+
+    it("is due when nothing ever ran (absent, zero, garbage stamp)", () => {
+        assert.strictEqual(isAutoRefreshDue(undefined, now), true);
+        assert.strictEqual(isAutoRefreshDue(0, now), true);
+        assert.strictEqual(isAutoRefreshDue(-5, now), true);
+        assert.strictEqual(isAutoRefreshDue("yesterday", now), true);
+        assert.strictEqual(isAutoRefreshDue(NaN, now), true);
+    });
+
+    it("is not due within the period, due once it passes", () => {
+        assert.strictEqual(isAutoRefreshDue(now - HOUR + 60_000, now), false);
+        assert.strictEqual(isAutoRefreshDue(now - HOUR, now), true);
+        assert.strictEqual(isAutoRefreshDue(now - 2 * HOUR, now), true);
+    });
+
+    it("honors a custom period", () => {
+        assert.strictEqual(isAutoRefreshDue(now - 10 * 60_000, now, 5), true);
+        assert.strictEqual(isAutoRefreshDue(now - 3 * 60_000, now, 5), false);
     });
 });

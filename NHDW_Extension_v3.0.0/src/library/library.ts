@@ -41,7 +41,7 @@ import { clearVisits, listAllVisits, VisitedEntry } from "../utils/visitedLog";
 import { DOWNLOAD_HISTORY_KEY } from "../utils/downloadHistory";
 import type { BookmarkCandidate } from "../utils/bookmarkQueue";
 import { candidateFromGalleryRow, chunkArray, SEND_CHUNK } from "./sendQueue";
-import { WATCHES_STORAGE, WATCH_AUTO_REFRESH_STORAGE, WATCH_LAST_AUTO_REFRESH_STORAGE, WATCH_AUTO_REFRESH_PERIOD_MIN, Watch, createWatch, sanitizeWatchList } from "./watches";
+import { WATCHES_STORAGE, WATCH_AUTO_REFRESH_STORAGE, WATCH_LAST_AUTO_REFRESH_STORAGE, isAutoRefreshDue, Watch, createWatch, sanitizeWatchList } from "./watches";
 import { refreshWatch } from "./watchRefresh";
 import { chooseDataRoot, clearDataRoot, dataRootStatus, DOWNLOAD_TO_ROOT_STORAGE, downloadToRootFlag, regrantDataRoot } from "./dataRoot";
 import { DEAD_MARKS_STORAGE, mergeDeadMarks, normalizeDeadMarks, readDeadMarks, writeDeadMarks } from "./deadMarks";
@@ -953,6 +953,22 @@ async function refreshUsage(): Promise<void> {
 
 // ------------------------------------------------------------- data root
 
+/** §7.3 toggle follows the data root live: choosing / re-granting / clearing
+    the root mid-session must enable or disable the checkbox NOW, not after a
+    reload (review fix — it used to be evaluated once at wireSettings). */
+async function refreshDestinationToggle(): Promise<void> {
+    const toRoot = $("downloadToRoot") as HTMLInputElement;
+    try {
+        const status = await dataRootStatus();
+        toRoot.disabled = !status.usable;
+        toRoot.title = status.usable
+            ? "Finished ZIP/CBZ/PDF files are written into the data root (raw mode still uses the browser download manager)"
+            : "Choose a data root folder first — the redirect writes into it";
+    } catch (_) {
+        toRoot.disabled = true;
+    }
+}
+
 async function refreshDataRootStatus(): Promise<void> {
     const status = $("dataRootStatus");
     const choose = $("dataRootChoose") as HTMLButtonElement;
@@ -966,11 +982,13 @@ async function refreshDataRootStatus(): Promise<void> {
         choose.disabled = true;
         regrant.hidden = true;
         clear.hidden = true;
+        void refreshDestinationToggle();
         return;
     }
     choose.disabled = !outcome.supported;
     regrant.hidden = !(outcome.configured && outcome.permission === "prompt");
     clear.hidden = !outcome.configured;
+    void refreshDestinationToggle();
     if (!outcome.supported) {
         status.textContent = "This browser has no folder picker (File System Access API) — data stays in browser-internal storage. Chromium only; the Firefox build always uses browser storage.";
         return;
@@ -1081,6 +1099,10 @@ function renderSourceFilterOptions(): void {
         option.textContent = source.meta.site + (source.isSample ? " (sample)" : "");
         select.appendChild(option);
     }
+    // The rebuild must restore the CURRENT filter (a cross-link jump sets
+    // sourceFilter and re-renders — without this the dropdown displayed
+    // "All sources" while the view was filtered to the linked site).
+    select.value = sourceFilter;
 }
 
 function renderAll(): void {
@@ -1339,9 +1361,12 @@ function runAutoRefreshIfDue(reason: string): void {
     }
     try {
         chrome.storage.local.get({ [WATCH_LAST_AUTO_REFRESH_STORAGE]: 0 }, (elems: any) => {
-            const last = elems && typeof elems[WATCH_LAST_AUTO_REFRESH_STORAGE] === "number" ? elems[WATCH_LAST_AUTO_REFRESH_STORAGE] : 0;
-            if (Date.now() - last < WATCH_AUTO_REFRESH_PERIOD_MIN * 60 * 1000) {
-                return; // a recent walk already ran (alarm and open can overlap)
+            // The due decision is the shared pure rule (watches.ts): the
+            // alarm nudge, the tab open and the settings toggle can overlap
+            // and must all answer identically. refreshBusy guards the tiny
+            // window before the first walk stamps.
+            if (!isAutoRefreshDue(elems ? elems[WATCH_LAST_AUTO_REFRESH_STORAGE] : 0, Date.now())) {
+                return;
             }
             void refreshAllWatches().then(() => {
                 try {
@@ -1422,10 +1447,7 @@ function wireSettings(): void {
     } catch (_) {
         toRoot.checked = false;
     }
-    void downloadToRootFlag().then(() => dataRootStatus()).then((status) => {
-        toRoot.disabled = !status.usable;
-        toRoot.title = status.usable ? "Finished ZIP/CBZ/PDF files are written into the data root (raw mode still uses the browser download manager)" : "Choose a data root folder first — the redirect writes into it";
-    });
+    void refreshDestinationToggle();
     toRoot.addEventListener("change", () => {
         try {
             chrome.storage.local.set({ [DOWNLOAD_TO_ROOT_STORAGE]: toRoot.checked }, () => { /* saved */ });
@@ -1531,7 +1553,13 @@ function boot(): void {
     wireBackups();
     initBookmarkQueueState();
     void refreshQueueHistoryMarks();
-    loadWatches().then(() => renderWatchBar());
+    // The catch-up runs here TOO, not only from the settings read: the two
+    // storage reads race, and a callback that wins before loadWatches()
+    // resolved would see zero watches and silently skip the walk (review fix).
+    loadWatches().then(() => {
+        renderWatchBar();
+        runAutoRefreshIfDue("open-late");
+    });
     reloadFromStore();
     // The panel hands over to library.html#queue (its "Open the full queue"
     // button): land directly on that rail section.
@@ -1542,12 +1570,6 @@ function boot(): void {
             target.click();
         }
     }
-}
-
-function renderStubCounts(): void {
-    // §4 (phase 5): the stub became the real Bookmarks grid; the live count
-    // line renders from the shared queue state (initBookmarkQueueState).
-    renderBookmarkGrid();
 }
 
 // ============================================================= phase 5 (§4)
@@ -2113,7 +2135,23 @@ function wireQueue(): void {
                 }
                 const name = typeof request.doujinshiName === "string" && request.doujinshiName !== ""
                     ? request.doujinshiName
-                    : "download";
+                    : "";
+                if (name === "") {
+                    // A queue-only heartbeat ({queued, paused}, no gallery):
+                    // report the queue, never invent a fake gallery name.
+                    const queued = typeof request.queued === "number" ? request.queued : 0;
+                    if (request.paused === true) {
+                        line.textContent = "Downloads paused.";
+                        line.hidden = false;
+                    } else if (queued > 0) {
+                        line.textContent = queued + (queued === 1 ? " title" : " titles") + " queued behind the running download.";
+                        line.hidden = false;
+                    } else {
+                        line.hidden = true;
+                        line.textContent = "";
+                    }
+                    return;
+                }
                 if (typeof request.progress === "number" && request.progress >= 100) {
                     line.textContent = "Finished: " + name;
                     line.hidden = false;
