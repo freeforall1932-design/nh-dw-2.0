@@ -14,6 +14,7 @@ import { ArchiveIdentity, archiveIdentityFromGalleryUrl } from "../utils/archive
 import * as cdnConfigService from "./cdnConfigService";
 import { installDownloadFilenameGuard, recordDownloadRequest } from "./downloadNaming";
 import { installDownloadCompletionTracker, completionTrackingAvailable, startBrowserDownload, awaitDownloadCompletion, cancelTrackedDownload } from "./downloadControl";
+import { downloadToRootFlag } from "../library/dataRoot";
 import { normalizeFormat, normalizeFormatOverride, resolveJobFormat, formatExtension, DownloadFormat } from "../utils/downloadFormats";
 // The worker OWNS the persistent download history (chrome.storage.local): it
 // reads it for the pipeline guard, writes it when jobs report success and
@@ -42,6 +43,9 @@ import { rememberFailedGalleries, forgetFailedGalleries, readPendingFailuresSett
 // panel both mutate it. It OUTLIVES the offscreen job queue, which is
 // memory-only; bookmark rows feed the download pipeline, they never replace it.
 import { handleBookmarkMessage, markBookmarksDownloaded, markBookmarksFailed, markBookmarksDownloading } from "./bookmarkService";
+import { importVisits, listAllVisits, recordVisit, sanitizeVisitEntry, visitInputFromRequest, visitsToImport } from "../utils/visitedLog";
+import { mergeImportedWatches, sanitizeWatchList, WATCHES_STORAGE, WATCH_AUTO_REFRESH_STORAGE, WATCH_AUTO_REFRESH_ALARM, WATCH_AUTO_REFRESH_PERIOD_MIN } from "../library/watches";
+import { mergeDeadMarks, normalizeDeadMarks, DEAD_MARKS_STORAGE } from "../library/deadMarks";
 var JSZip = require("jszip");
 
 // Folder-naming guard: re-asserts the filename/folder structure we request
@@ -122,6 +126,69 @@ try {
     });
 } catch (_) { /* storage unavailable in some test harnesses */ }
 
+
+// §9 phase 6: watch auto-refresh (opt-in). The worker owns ONLY the alarm —
+// the refresh itself always runs inside a real library tab (a tab passes the
+// site's challenges; a service worker cannot, the settled audit rule). When
+// the tab is closed the alarm does nothing and the manual click stays the
+// fallback; the tab checks its own "due" stamp before walking, so an alarm
+// and a fresh open never double-refresh.
+function applyWatchAutoRefreshAlarm(): void {
+    try {
+        const alarms: any = (chrome as any).alarms;
+        if (!alarms || typeof alarms.create !== "function") {
+            return;
+        }
+        chrome.storage.local.get({ [WATCH_AUTO_REFRESH_STORAGE]: false }, (elems: any) => {
+            const enabled = !!(elems && elems[WATCH_AUTO_REFRESH_STORAGE] === true);
+            try {
+                if (enabled) {
+                    alarms.create(WATCH_AUTO_REFRESH_ALARM, {
+                        delayInMinutes: WATCH_AUTO_REFRESH_PERIOD_MIN,
+                        periodInMinutes: WATCH_AUTO_REFRESH_PERIOD_MIN
+                    });
+                } else {
+                    alarms.clear(WATCH_AUTO_REFRESH_ALARM);
+                }
+            } catch (_) { /* alarm scheduling is best-effort */ }
+        });
+    } catch (_) { /* no storage: manual refresh stands */ }
+}
+
+try {
+    chrome.storage.onChanged.addListener((changes: any, area: string) => {
+        if (area === "local" && changes && changes[WATCH_AUTO_REFRESH_STORAGE]) {
+            applyWatchAutoRefreshAlarm();
+        }
+    });
+} catch (_) { /* storage unavailable in some test harnesses */ }
+
+try {
+    const alarms: any = (chrome as any).alarms;
+    if (alarms && alarms.onAlarm && typeof alarms.onAlarm.addListener === "function") {
+        alarms.onAlarm.addListener((alarm: any) => {
+            if (!alarm || alarm.name !== WATCH_AUTO_REFRESH_ALARM) {
+                return;
+            }
+            try {
+                chrome.tabs.query({ url: chrome.runtime.getURL("library.html") + "*" }, (tabs: any[]) => {
+                    for (const tab of Array.isArray(tabs) ? tabs : []) {
+                        if (tab && tab.id !== undefined) {
+                            try {
+                                // Fire-and-forget: the tab answers nothing; it
+                                // refreshes only when its own stamp says due.
+                                chrome.tabs.sendMessage(tab.id, { action: "libraryWatchAutoRefresh" }, () => {
+                                    try { void chrome.runtime.lastError; } catch (_) { /* closed */ }
+                                });
+                            } catch (_) { /* tab vanished */ }
+                        }
+                    }
+                });
+            } catch (_) { /* tabs API unavailable */ }
+        });
+    }
+} catch (_) { /* alarms unavailable in some test harnesses */ }
+applyWatchAutoRefreshAlarm();
 
 chrome.tabs.onUpdated.addListener(function
     (_tabId, changeInfo, _tab) {
@@ -1093,7 +1160,16 @@ function resolveWorkerBatchOptions(options?: BatchJobOptions): Promise<BatchJobO
                 // both the relay path and the worker fallback resolve the same site.
                 if (typeof options.site === "string" && options.site !== "") merged.site = options.site;
             }
-            resolve(merged);
+            // §7.3: resolve the data-root redirect flag once per batch, HERE in
+            // the worker (the offscreen document has no chrome.storage and
+            // receives the resolved boolean in the relayed options instead).
+            downloadToRootFlag().then((toRoot) => {
+                merged.downloadToRoot = toRoot === true;
+                resolve(merged);
+            }).catch(() => {
+                merged.downloadToRoot = false;
+                resolve(merged);
+            });
         };
         readLocalApiSettings().then((localApi) => {
             try {
@@ -1127,6 +1203,22 @@ function readDownloadOptions(callback: (options: any) => void) {
     } catch (_) {
         callback(Object.assign({}, DOWNLOAD_OPTION_DEFAULTS, { apiKey: "", useServerArchive: false }));
     }
+}
+
+// §7.3: the relayed job's data-root redirect flag. The flag lives in
+// chrome.storage.local, which the offscreen document must never read — so the
+// WORKER resolves it once per job and it travels in the job options like every
+// other setting (item 72's rule: relay, never self-read, offscreen included).
+function readDownloadOptionsWithDestination(callback: (options: any) => void) {
+    readDownloadOptions((options) => {
+        downloadToRootFlag().then((toRoot) => {
+            options.downloadToRoot = toRoot === true;
+            callback(options);
+        }).catch(() => {
+            options.downloadToRoot = false;
+            callback(options);
+        });
+    });
 }
 
 // Messages from the offscreen document back to the service worker.
@@ -1347,6 +1439,91 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
         });
         return true;
     }
+    if (request && request.action === "visitedRecord" &&
+        _sender && _sender.id === chrome.runtime.id && _sender.tab) {
+        // Visited log (INDEXER_PLAN.md §5 History): content scripts report a
+        // gallery-page load; the worker owns the IndexedDB store, exactly as
+        // it owns the bookmark queue store. Validated + capped by the pure
+        // parser; a malformed payload is refused in words, never stored.
+        const visitInput = visitInputFromRequest(request);
+        if (visitInput === null) {
+            sendResponse({ result: "error", error: "the visit record carried no usable gallery id" });
+            return true;
+        }
+        recordVisit(visitInput)
+            .then((entry) => sendResponse({ result: "success", visitCount: entry.visitCount }))
+            .catch(() => sendResponse({ result: "error", error: "could not store the visit" }));
+        return true;
+    }
+    if (request && request.action === "libraryBackupData" &&
+        _sender && _sender.id === chrome.runtime.id) {
+        // Item 52 backup, library section (phase 4b): the worker reads the
+        // stores it owns — watches (chrome.storage) and the visited log
+        // (IndexedDB) — so an export is one consistent snapshot.
+        (async () => {
+            const stored = await new Promise<any>((resolve) => {
+                try {
+                    chrome.storage.local.get({ [WATCHES_STORAGE]: [], [DEAD_MARKS_STORAGE]: [] }, (elems: any) => resolve(elems || {}));
+                } catch (_) {
+                    resolve({});
+                }
+            });
+            const watches = sanitizeWatchList(stored[WATCHES_STORAGE]);
+            const dead = normalizeDeadMarks(stored[DEAD_MARKS_STORAGE]);
+            let visits: any[] = [];
+            try {
+                visits = await listAllVisits();
+            } catch (_) { /* an unreadable log exports as empty, never fails the backup */ }
+            sendResponse({ result: "success", library: { watches, visits, dead } });
+        })();
+        return true;
+    }
+    if (request && request.action === "libraryRestoreData" &&
+        _sender && _sender.id === chrome.runtime.id) {
+        // Union restore (local wins, never deletes) for the library section.
+        const library = request.library && typeof request.library === "object" ? request.library : {};
+        const importedWatches = sanitizeWatchList(library.watches);
+        const importedVisits = (Array.isArray(library.visits) ? library.visits : [])
+            .map((raw: any) => sanitizeVisitEntry(raw))
+            .filter((entry: any) => entry !== null);
+        (async () => {
+            const local = await new Promise<any>((resolve) => {
+                try {
+                    chrome.storage.local.get({ [WATCHES_STORAGE]: [], [DEAD_MARKS_STORAGE]: [] }, (elems: any) => resolve(elems || {}));
+                } catch (_) {
+                    resolve({});
+                }
+            });
+            const localWatches = sanitizeWatchList(local[WATCHES_STORAGE]);
+            const mergedWatches = mergeImportedWatches(localWatches, importedWatches);
+            try {
+                chrome.storage.local.set({ [WATCHES_STORAGE]: mergedWatches.watches }, () => { /* saved */ });
+            } catch (_) { /* session-only */ }
+            let visitsAdded = 0;
+            try {
+                const localVisits = await listAllVisits();
+                const toImport = visitsToImport(localVisits, importedVisits);
+                visitsAdded = await importVisits(toImport);
+            } catch (_) { /* an unreadable log imports nothing, never fails the restore */ }
+            let deadAdded = 0;
+            try {
+                const importedDead = normalizeDeadMarks(library.dead);
+                if (importedDead.length > 0) {
+                    const localDead = normalizeDeadMarks(local[DEAD_MARKS_STORAGE]);
+                    const merged = mergeDeadMarks(localDead, importedDead);
+                    chrome.storage.local.set({ [DEAD_MARKS_STORAGE]: merged }, () => { /* saved */ });
+                    deadAdded = merged.length - localDead.length;
+                }
+            } catch (_) { /* bookkeeping only */ }
+            sendResponse({
+                result: "success",
+                watchesAdded: mergedWatches.added,
+                visitsAdded,
+                deadAdded: Math.max(0, deadAdded),
+            });
+        })();
+        return true;
+    }
     if (handleBookmarkMessage(request, sendResponse)) {
         // Bookmark queue mutations (bookmarkAdd / bookmarkGet / ...). The
         // worker owns the stored list; the content script and the panel only
@@ -1441,7 +1618,7 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
         // no chrome.storage): set it before the relay, and the offscreenIdle
         // / goBack handlers clear it when the job is over.
         const startRelayedJob = (relayedMessage: any) => {
-            readDownloadOptions((options) => {
+            readDownloadOptionsWithDestination((options) => {
                 // One shared format registry: list mode, single-title mode and
                 // the in-page card controls all send the same values, and the
                 // retired "folder" format still maps to PDF.

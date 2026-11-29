@@ -9,6 +9,7 @@ import { buildPdfDocument, jpegInfo, PdfImage } from "../utils/pdfBuilder";
 import { startTrackedDownload, normalizeRawConcurrency, ARCHIVE_COMPLETION_MAX_WAIT_MS } from "./downloadControl";
 import { errorMessage } from "../utils/utils";
 import { sanitizeArtifactFilename } from "../utils/artifactName";
+import { downloadToRootFlag, resolveRootDir, writeArtifactIntoDirectory } from "../library/dataRoot";
 import { ArchiveIdentity, archiveGalleryId } from "../utils/archiveIdentity";
 import { NhentaiRateLimitError } from "../utils/apiAuth";
 // Re-export so existing tests (`require('../build/test/background/Downloader.js')`)
@@ -17,7 +18,7 @@ export { sanitizeArtifactFilename };
 
 export default class Downloader
 {
-    constructor(jsonTmp: any, path: string, errorCallback: Function, progressCallback: Function, name: string, zip: typeof JSZip, downloadName: string | null, signal: AbortSignal | null = null, source: GallerySource = clearnetSource, settings: { useZip?: string; maxConcurrentDownloads?: number | string; rawMaxConcurrent?: number | string; archiveLayout?: string; apiKey?: string | null; useServerArchive?: boolean; archiveIdentity?: ArchiveIdentity | null; rawMasterFolder?: string; archiveMasterFolder?: string; mirrorFallback?: boolean } = {})
+    constructor(jsonTmp: any, path: string, errorCallback: Function, progressCallback: Function, name: string, zip: typeof JSZip, downloadName: string | null, signal: AbortSignal | null = null, source: GallerySource = clearnetSource, settings: { useZip?: string; maxConcurrentDownloads?: number | string; rawMaxConcurrent?: number | string; archiveLayout?: string; apiKey?: string | null; useServerArchive?: boolean; archiveIdentity?: ArchiveIdentity | null; rawMasterFolder?: string; archiveMasterFolder?: string; mirrorFallback?: boolean; downloadToRoot?: boolean } = {})
     {
         this.progressCallback = progressCallback;
         this.#errorCallback = errorCallback;
@@ -553,9 +554,51 @@ export default class Downloader
             : filename;
     }
 
+    // §7.3 download destination (phase 4c): when the settings send archives
+    // to the data root and a folder is chosen AND currently granted, the
+    // completed artifact is written straight into that folder (the archive
+    // master folder still shapes the subfolder) and chrome.downloads is
+    // skipped for it. Any failure — no grant, picker absent, write error —
+    // falls back to the browser download path, so the redirect can never
+    // lose an artifact. Raw mode keeps the browser manager (its concurrency
+    // and cancel model are built on chrome.downloads by design).
+    #rootDirPromise: Promise<any | null> | null = null;
+
+    #resolveDestination(): Promise<any | null> {
+        if (this.#rootDirPromise === null) {
+            // The ROOT itself: the artifact filename already carries the
+            // archive master folder ("NHDW/Title.zip"), so the folder
+            // structure inside the data root mirrors Downloads exactly.
+            // Item 72's rule: the flag arrives in the settings when a job is
+            // relayed to the offscreen document (the worker resolves it per
+            // job and the offscreen document must NEVER read chrome.storage
+            // itself — e2e-offscreen guards this). A worker-side job leaves
+            // it undefined and reads the flag here, in the service worker.
+            const explicit = this.#settings ? this.#settings.downloadToRoot : undefined;
+            const flag = typeof explicit === "boolean"
+                ? Promise.resolve(explicit)
+                : downloadToRootFlag().catch(() => false);
+            this.#rootDirPromise = flag
+                .then((on) => (on ? resolveRootDir("") : null))
+                .catch(() => null);
+        }
+        return this.#rootDirPromise;
+    }
+
     async #downloadBlob(content: Blob, filename: string, requireCompletion: boolean = false): Promise<void> {
-        const { url, revoke } = await this.#urlForBlob(content);
         filename = this.#archiveArtifactName(filename);
+        const destination = await this.#resolveDestination();
+        if (destination) {
+            try {
+                await writeArtifactIntoDirectory(destination, filename, content);
+                return; // artifact is in the data root; nothing for chrome.downloads to do
+            } catch (_) {
+                // Fall through to the browser download path — never lose an
+                // artifact to a redirect failure. (A partial file is removed
+                // by writeArtifactIntoDirectory before it throws.)
+            }
+        }
+        const { url, revoke } = await this.#urlForBlob(content);
         try {
             await this.#saveArtifact(url, filename, requireCompletion);
         } catch (error) {
@@ -1128,7 +1171,7 @@ export default class Downloader
     // a relay, because chrome.downloads is not exposed in offscreen documents
     // (only chrome.runtime is).
     saveUrl: ((url: string, filename: string, requireCompletion?: boolean) => Promise<void>) | null = null;
-    #settings: { useZip?: string; maxConcurrentDownloads?: number | string; rawMaxConcurrent?: number | string; archiveLayout?: string; apiKey?: string | null; useServerArchive?: boolean; archiveIdentity?: ArchiveIdentity | null; archiveMasterFolder?: string; mirrorFallback?: boolean };
+    #settings: { useZip?: string; maxConcurrentDownloads?: number | string; rawMaxConcurrent?: number | string; archiveLayout?: string; apiKey?: string | null; useServerArchive?: boolean; archiveIdentity?: ArchiveIdentity | null; archiveMasterFolder?: string; mirrorFallback?: boolean; downloadToRoot?: boolean };
     // "flat" = this gallery owns the whole archive (pages at the root);
     // "nested" = shared batch archive (one folder per gallery inside).
     #archiveLayout: string = "nested";

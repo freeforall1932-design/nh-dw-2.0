@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en" id="htmlLight">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Library — NHDW</title>
+  <link rel="stylesheet" href="css/theme.css">
+  <link rel="stylesheet" href="css/library.css">
+  <link rel="stylesheet" href="css/queueRows.css">
+  <script src="js/library.js" defer></script>
+</head>
+<body>
+<!-- Library dashboard (INDEXER_PLAN.md §5): a Mihon-style navigation rail on
+     the left, one full-width section per entry. The same extension-page
+     origin as the panel, so chrome.storage / OPFS / the background worker
+     are shared — this tab is another view over the same data. -->
+<main class="libraryShell">
+  <nav id="rail" aria-label="Library sections">
+    <p class="eyebrow">NHDW · LIBRARY</p>
+    <button type="button" data-section="browse" class="railButton active" aria-current="page">Browse</button>
+    <button type="button" data-section="bookmarks" class="railButton" aria-current="false">Bookmarks</button>
+    <button type="button" data-section="history" class="railButton" aria-current="false">History</button>
+    <button type="button" data-section="queue" class="railButton" aria-current="false">Queue</button>
+    <button type="button" data-section="settings" class="railButton" aria-current="false">Settings</button>
+  </nav>
+
+  <div id="libraryContent">
+    <p id="libraryNotice" class="notice" role="status">Loading the library…</p>
+
+    <section data-name="browse" aria-labelledby="browseHeading">
+      <h1 id="browseHeading">Browse the offline index</h1>
+      <p class="hint">Tag filters are AND filters within a source: tick chips, add more, results shrink to titles carrying every ticked tag. Everything here runs on the imported index — no site requests, so no lag and no round-trips. Thumbnails load live from the source's own servers; titles you browse are cached locally as you go.</p>
+      <div id="watchBar"></div>
+      <div id="browseLayout">
+        <aside id="chipSidebar" aria-label="Tag filters"></aside>
+        <div id="browseMain">
+          <div id="browseToolbar">
+            <label>Title search <input id="titleSearch" type="search" placeholder="all words must match" spellcheck="false"></label>
+            <label>Source <select id="sourceFilter"></select></label>
+            <label>Sort <select id="sortMode">
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="pages">Most pages</option>
+              <option value="title">Title A→Z</option>
+            </select></label>
+            <div class="viewToggle" role="group" aria-label="View mode">
+              <button id="viewGrid" type="button" aria-pressed="true">Grid</button>
+              <button id="viewList" type="button" aria-pressed="false">List</button>
+            </div>
+            <button id="clearFilters" type="button" class="secondary">Clear filters</button>
+          </div>
+          <p id="resultsMeta" class="hint" role="status"></p>
+          <div id="results"></div>
+          <div class="buttons"><button id="showMore" type="button" class="secondary" hidden>Show more</button></div>
+          <div class="buttons">
+            <button id="selectDisplayed" type="button" class="secondary">Select displayed</button>
+            <button id="clearSelection" type="button" class="secondary">Clear selection</button>
+          </div>
+        </div>
+      </div>
+      <div id="selectionBar">
+        <span id="selectionInfo">Nothing selected.</span>
+        <button id="sendQueue" type="button" disabled>Send to queue</button>
+      </div>
+    </section>
+
+    <section data-name="bookmarks" hidden aria-labelledby="bookmarksHeading">
+      <h1 id="bookmarksHeading">Bookmarks</h1>
+      <p id="bookmarkGridCounts" class="hint">Reading the bookmark queue…</p>
+      <p class="hint">Your saved titles (the bookmark queue) as a favorites grid. Search and state filters are a view — nothing is rewritten. Reorder handles, bulk selection and per-row management live in the Queue section; both views render the same rows.</p>
+      <div class="queueToolbar">
+        <input id="bookmarkGridSearch" type="search" class="nhdwBmSearch" placeholder="Search titles, ids, tags" aria-label="Search bookmarks">
+        <select id="bookmarkGridSite" class="nhdwBmQuerySelect" aria-label="Filter bookmarks by site"></select>
+        <select id="bookmarkGridState" class="nhdwBmQuerySelect" aria-label="Filter bookmarks by state"></select>
+      </div>
+      <div id="bookmarkGrid" class="bookmarkGrid"></div>
+      <button id="bookmarkGridMore" type="button" class="secondary" hidden>Show more</button>
+    </section>
+
+    <section data-name="history" hidden aria-labelledby="historyHeading">
+      <h1 id="historyHeading">History</h1>
+      <p id="historyCounts" class="hint">Reading the visited log…</p>
+      <p class="hint">Visited titles (recorded once per gallery-page load on a supported site) merged with the download history: ✓ marks a finished artifact regardless of a visit, and a download with no visit still appears. One-click Bookmark sends a visited title to the queue. The download history itself is untouched by Clear.</p>
+      <div id="visitedList" class="rowsList"></div>
+      <div class="buttons">
+        <button id="visitedMore" type="button" class="secondary" hidden>Show more</button>
+        <button id="visitedClear" type="button" class="secondary">Clear visited log</button>
+      </div>
+    </section>
+
+    <section data-name="queue" hidden aria-labelledby="queueHeading">
+      <h1 id="queueHeading">Queue</h1>
+      <p id="queueProgress" class="hint" hidden></p>
+      <p id="queueCounts" class="hint">Reading the bookmark queue…</p>
+      <p class="hint">The full bookmark queue: the list order is the download order (drag a row by its handle to change it), search and filters are a view, and Download selected fetches every ticked title one file each. Live progress also stays visible in the panel.</p>
+      <div id="queueManager"></div>
+    </section>
+
+    <section data-name="settings" hidden aria-labelledby="settingsHeading">
+      <h1 id="settingsHeading">Settings</h1>
+      <h2>Index import</h2>
+      <p class="hint">Accepts the library index format (INDEXER_PLAN.md §2): one <code>_meta</code> header line, tag dictionary rows, then compact gallery rows — plain or gzipped <code>.jsonl</code>. The index is stored in the extension's OPFS, never in chrome.storage.local (that store is small and capped). Re-importing a source replaces that source only.</p>
+      <label>Index file <input id="indexFile" type="file" accept=".jsonl,.gz,.json"></label>
+      <p id="importStatus" class="hint" role="status" aria-live="polite"></p>
+      <div id="sourceList"></div>
+      <div class="buttons"><button id="loadSample" type="button" class="secondary">Show bundled sample data</button></div>
+      <h2>Data root</h2>
+      <p id="dataRootStatus" class="hint">Checking…</p>
+      <div class="buttons">
+        <button id="dataRootChoose" type="button" class="secondary">Choose folder…</button>
+        <button id="dataRootRegrant" type="button" class="secondary" hidden>Re-grant access</button>
+        <button id="dataRootClear" type="button" class="secondary" hidden>Back to browser storage</button>
+      </div>
+      <p class="hint">Imported indexes and cached thumbnails normally live in browser-internal storage, which is wiped whenever the extension folder moves (a new unpacked install gets a new extension ID). A chosen folder on any drive survives that: existing data is copied into <code>library/</code> and <code>thumbs/</code> inside it, and it is used whenever the browser still grants access. The folder is never deleted or modified beyond those two subfolders.</p>
+      <h2>Watches</h2>
+      <p class="hint">A watch is a saved tag combination (e.g. vanilla + english) with a one-click refresh: it walks each tag's newest listings on the source's documented API — sequentially, one page at a time, politely rate-limited — and stops at the first title the index already knows, merging only genuinely new titles. New titles carry a NEW badge in Browse until you clear them. Refreshes never run in parallel, and a rate limit stops the refresh with words instead of retrying.</p>
+      <label>Source <select id="watchSource"></select></label>
+      <label>Find tags (searches the source's dictionary) <input id="watchTagSearch" type="search" placeholder="type to search tags" spellcheck="false"></label>
+      <div id="watchTagResults"></div>
+      <label>Chosen tags (AND)</label>
+      <div id="watchChosen"></div>
+      <div class="buttons"><button id="watchCreate" type="button" disabled>Create watch</button></div>
+      <div id="watchList"></div>
+      <label class="check"><input id="watchAutoRefresh" type="checkbox"> Auto-refresh watches hourly while this tab is open</label>
+      <p class="hint">Off (default): you click Refresh and the walk runs sequentially, as always. On: an hourly alarm nudges THIS tab to run the same sequential walk — and when you first open the tab, if the last refresh is over an hour old, it runs once. The refresh always runs in a real tab (which passes the site's challenges); if this tab is closed, the alarm does nothing and the manual click stays the fallback.</p>
+      <h2>Downloads</h2>
+      <label class="check"><input id="bypassSaveAs" type="checkbox"> Always skip Chrome's "ask where to save" dialog for this extension's downloads</label>
+      <label class="check"><input id="downloadToRoot" type="checkbox"> Save finished ZIP/CBZ/PDF archives into the data root (folder structure mirrors Downloads)</label>
+      <p class="hint">Off (default) keeps your browser's own download behavior untouched. The data-root option hands completed archives to the chosen folder directly — the browser's download list will not show them, and raw mode still uses the download manager. A write failure always falls back to the browser path, so an archive is never lost to this setting.</p>
+      <h2>Dead marks</h2>
+      <p id="deadMarksStatus" class="hint">Checking…</p>
+      <div class="buttons"><button id="deadMarksClear" type="button" class="secondary">Clear dead marks</button></div>
+      <p class="hint">When a download gets the site's own not-found answer for every page (and the mirror chain finds no copy), the title is flagged "dead on source" in Browse with a one-click mirror search. Marks are bookkeeping only — nothing is ever deleted because of one.</p>
+      <h2>Size estimate</h2>
+      <label>Average MB per page <input id="avgMbPerPage" type="number" min="1" max="1000" step="1"></label>
+      <p class="hint">Used for the rough size estimate in the selection bar — not a promise about any one title. The panel's download history is a better source for what your mirrors actually average.</p>
+      <p id="storageUsage" class="hint"></p>
+      <h2>Backups</h2>
+      <div class="buttons">
+        <button id="backupExport" type="button" class="secondary">Export backup</button>
+        <input id="backupImportFile" type="file" accept=".json,application/json" style="display:none">
+        <button id="backupImport" type="button" class="secondary">Import backup</button>
+      </div>
+      <p id="backupStatus" class="hint" role="status" aria-live="polite"></p>
+      <p class="hint">One JSON file carries the bookmark queue, the download history, the watches, the visited log and the dead marks. Import MERGES, never replaces: rows already here keep their status and file name, and this machine's records win. The panel's backup buttons moved here in the slim-down (INDEXER_PLAN.md §4).</p>
+      <h2>Thumbnail cache</h2>
+      <label>Thumbnail source <select id="thumbMode">
+        <option value="cached">Cached — instant covers, works offline (live fallback)</option>
+        <option value="live">Live only — always from the site, cache unused</option>
+      </select></label>
+      <label>Cache cap (MB, 0 disables) <input id="thumbCacheMb" type="number" min="0" max="512000" step="64"></label>
+      <p id="thumbCacheStatus" class="hint"></p>
+      <div class="buttons"><button id="thumbCacheClear" type="button" class="secondary">Clear thumbnail cache</button></div>
+      <p class="hint">In the cached mode, covers you have browsed are kept in the extension's OPFS under this cap (least-recently-used is evicted first): the next view serves them from disk, instantly, even with no internet. Keeping them needs the CDN host grant (the panel's CDN notice); without it covers still display live from the site — nothing is bypassed, nothing breaks. Live-only mode never reads or writes the cache, but keeps stored covers, so switching back restores them.</p>
+    </section>
+  </div>
+</main>
+</body>
+</html>

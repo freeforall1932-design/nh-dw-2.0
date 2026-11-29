@@ -44,6 +44,7 @@ export interface BatchJobOptions {
      * requests while the site is healthy). Default ON.
      */
     mirrorFallback?: boolean;
+    downloadToRoot?: boolean;
     /**
      * The site every gallery of THIS job belongs to (item 48).
      *
@@ -513,7 +514,11 @@ export async function runBatchDownload(args: {
         // Item 72: relayed like every other setting so the
         // Downloader (offscreen document included) never
         // touches chrome.storage. Absent = default ON.
-        mirrorFallback: options.mirrorFallback !== false
+        mirrorFallback: options.mirrorFallback !== false,
+        // §7.3: same rule — the worker resolves the data-root redirect flag
+        // per job and relays the concrete boolean; an explicit false keeps
+        // the offscreen Downloader on the browser path without any read.
+        downloadToRoot: options.downloadToRoot === true
     };
 
     const names: Array<string> = [];

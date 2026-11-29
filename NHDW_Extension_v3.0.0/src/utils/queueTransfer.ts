@@ -27,10 +27,21 @@
 import { BookmarkState, normalizeBookmarkState } from "./bookmarkQueue";
 import { toGalleryKey } from "./siteKeys";
 import { DownloadHistory, DownloadRecord, normalizeHistory } from "./downloadHistory";
+import type { Watch } from "../library/watches";
+import type { VisitedEntry } from "./visitedLog";
 
 /** Marker so a wrong JSON file is rejected with a useful message. */
 export const TRANSFER_APP_ID = "nh-downloader-transfer";
 export const TRANSFER_VERSION = 1;
+
+export interface TransferLibrarySection {
+    /** §6 saved tag combinations (already sanitized by the builder). */
+    watches: Watch[];
+    /** Visited-log rows (already sanitized by the builder). */
+    visits: VisitedEntry[];
+    /** §8.3 dead marks: composite keys only (already sanitized by the builder). */
+    dead: string[];
+}
 
 export interface TransferPayload {
     app: string;
@@ -40,6 +51,9 @@ export interface TransferPayload {
     historyCount: number;
     bookmarks: BookmarkState;
     history: DownloadHistory;
+    /** Optional (phase 4b): library data — watches + visited log. Older
+        builds ignore this key entirely, so the payload stays compatible. */
+    library?: TransferLibrarySection;
 }
 
 export interface ParsedTransfer {
@@ -48,12 +62,19 @@ export interface ParsedTransfer {
     error?: string;
     bookmarks?: BookmarkState;
     history?: DownloadHistory;
+    /** Present (sanitized) when the file carried the library section. */
+    library?: TransferLibrarySection;
 }
 
-export function buildTransferPayload(bookmarks: BookmarkState, history: DownloadHistory, now: Date = new Date()): TransferPayload {
+export function buildTransferPayload(
+    bookmarks: BookmarkState,
+    history: DownloadHistory,
+    now: Date = new Date(),
+    library?: TransferLibrarySection
+): TransferPayload {
     const safeBookmarks = normalizeBookmarkState(bookmarks);
     const safeHistory = normalizeHistory(history);
-    return {
+    const payload: TransferPayload = {
         app: TRANSFER_APP_ID,
         version: TRANSFER_VERSION,
         exportedAt: isFinite(now.getTime()) ? now.toISOString() : new Date(0).toISOString(),
@@ -62,6 +83,11 @@ export function buildTransferPayload(bookmarks: BookmarkState, history: Download
         bookmarks: safeBookmarks,
         history: safeHistory
     };
+    if (library && (library.watches.length > 0 || library.visits.length > 0 ||
+        (Array.isArray(library.dead) && library.dead.length > 0))) {
+        payload.library = library;
+    }
+    return payload;
 }
 
 export function serializeTransfer(payload: TransferPayload): string {
@@ -113,9 +139,26 @@ export function parseTransferPayload(text: string): ParsedTransfer {
         return { ok: false, error: "No bookmark queue or download history found in that file." };
     }
     if (bookmarks.items.length === 0 && Object.keys(history).length === 0) {
-        return { ok: false, error: "That file has no bookmarks and no download history in it." };
+        const libraryPart = payload.library;
+        const hasLibrary = libraryPart && typeof libraryPart === "object" &&
+            ((Array.isArray(libraryPart.watches) && libraryPart.watches.length > 0) ||
+             (Array.isArray(libraryPart.visits) && libraryPart.visits.length > 0));
+        if (!hasLibrary) {
+            return { ok: false, error: "That file has no bookmarks and no download history in it." };
+        }
     }
-    return { ok: true, bookmarks: bookmarks, history: history };
+    // The library section rides along when present; its rows are sanitized
+    // again at restore time (worker side), so a hand-edited file cannot
+    // poison the stores here.
+    let library: TransferLibrarySection | undefined;
+    if (payload.library && typeof payload.library === "object") {
+        library = {
+            watches: Array.isArray(payload.library.watches) ? payload.library.watches : [],
+            visits: Array.isArray(payload.library.visits) ? payload.library.visits : [],
+            dead: Array.isArray(payload.library.dead) ? payload.library.dead : [],
+        };
+    }
+    return { ok: true, bookmarks: bookmarks, history: history, library: library };
 }
 
 /**

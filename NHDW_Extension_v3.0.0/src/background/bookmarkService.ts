@@ -30,6 +30,7 @@ import {
 } from "../utils/bookmarkQueue";
 import { mergeImportedBookmarks } from "../utils/queueTransfer";
 import { toGalleryKey, splitGalleryKey } from "../utils/siteKeys";
+import { noteDeadCandidates } from "../library/deadMarks";
 import { TAILSPACE_SITE, isTailspaceId } from "../utils/tailspaceIds";
 import { extractTailspaceGallery, tailspaceMetadataUrl } from "../parsing/tailspaceData";
 import { historyIds, readHistory, writeHistory } from "../utils/downloadHistory";
@@ -100,6 +101,12 @@ export function markBookmarksFailed(failed: Array<{ id: string | number; name?: 
     if (!Array.isArray(failed) || failed.length === 0) {
         return Promise.resolve();
     }
+    // Dead marks (§8.3, phase 4c): a failure whose message is the site's
+    // own "this gallery is gone" answer (all-pages 404, mirrors exhausted,
+    // Tailspace's no-image wording) lands in the dead store so Browse can
+    // flag the row. Fire-and-forget bookkeeping — the failure marking below
+    // is never delayed or blocked by it.
+    noteDeadCandidates(failed);
     return mutateBookmarks((state) => {
         let next = state;
         for (const entry of failed) {
@@ -242,10 +249,22 @@ export function handleBookmarkMessage(request: any, sendResponse: (response: any
 
     if (action === "bookmarkAdd") {
         const candidates: BookmarkCandidate[] = Array.isArray(request.items) ? request.items : [];
-        mutateBookmarks((state) => addBookmarks(state, candidates).state)
+        // The AddResult's added/duplicates ride along in the response (the
+        // library tab's Send-to-queue reports the split; existing callers
+        // that only read state are unaffected).
+        let lastAdd: ReturnType<typeof addBookmarks> | null = null;
+        mutateBookmarks((state) => {
+            lastAdd = addBookmarks(state, candidates);
+            return lastAdd.state;
+        })
             .then((state) => {
                 broadcastBookmarkChanged(state);
-                sendResponse({ result: "success", state: state });
+                sendResponse({
+                    result: "success",
+                    state: state,
+                    added: lastAdd ? lastAdd.added : [],
+                    duplicates: lastAdd ? lastAdd.duplicates : []
+                });
             })
             .catch(() => sendResponse({ result: "error", error: "Could not save the bookmark list." }));
         return true;

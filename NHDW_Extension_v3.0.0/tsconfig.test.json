@@ -19,6 +19,23 @@
         "src/preview/activeTabGallery.ts",
         "src/preview/message.ts",
         "src/options/apiKey.ts",
-        "src/sources/**/*.ts"
+        "src/sources/**/*.ts",
+        "src/library/indexFormat.ts",
+        "src/library/invertedIndex.ts",
+        "src/library/sampleIndex.ts",
+        "src/library/sendQueue.ts",
+        "src/library/thumbLru.ts",
+        "src/library/watches.ts",
+        "src/library/watchRefresh.ts",
+        "src/library/deadMarks.ts",
+        "src/library/historyMerge.ts",
+        "src/library/queueStart.ts",
+        "src/library/queueRows.ts",
+        "src/library/crossLink.ts",
+        "src/library/deltaMerge.ts",
+        "src/utils/siteKeys.ts",
+        "src/utils/tailspaceIds.ts",
+        "src/utils/visitedLog.ts",
+        "src/utils/libraryDb.ts"
     ]
 }
