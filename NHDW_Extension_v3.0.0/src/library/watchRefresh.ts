@@ -91,12 +91,14 @@ export async function refreshWatch(watch: Watch, source: RefreshSourceState, opt
             stopped: false,
         };
     }
-    const fetchImpl = options.fetchImpl;
+    const fetchImpl = options.fetchImpl !== undefined
+        ? options.fetchImpl
+        : (typeof fetch === "function" ? fetch.bind(globalThis) : undefined);
     if (typeof fetchImpl !== "function") {
         return {
             rows: source.rows, tags: source.tags, addedCount: 0, newKeys: [],
             lines: ["no fetch implementation available in this context"],
-            stopped: false,
+            stopped: true,
         };
     }
     const sleepImpl = options.sleepImpl || defaultSleep;

@@ -9,7 +9,7 @@ const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
-const { JSDOM } = require("jsdom");
+const { JSDOM, VirtualConsole } = require("jsdom");
 
 const root = path.join(__dirname, "..");
 const pageHtml = fs.readFileSync(path.join(root, "library.html"), "utf8");
@@ -75,27 +75,49 @@ async function flushAsync(turns = 8) {
     }
 }
 
-async function bootLibrary({ hash = "", libraryFiles = {} } = {}) {
+async function bootLibrary({ hash = "", libraryFiles = {}, localStore = {}, onMessage, fetchImpl } = {}) {
     const bundleCode = fs.readFileSync(path.join(root, "js", "library.js"), "utf8");
+    const pageErrors = [];
+    const virtualConsole = new VirtualConsole();
+    virtualConsole.on("jsdomError", (err) => pageErrors.push(err));
     const dom = new JSDOM(pageHtml, {
         url: "chrome-extension://fixture/library.html" + hash,
-        runScripts: "outside-only"
+        runScripts: "outside-only",
+        virtualConsole
     });
     const win = dom.window;
+    const sentMessages = [];
+    const localListeners = [];
+
+    if (typeof fetchImpl === "function") {
+        win.fetch = fetchImpl;
+    }
 
     Object.defineProperty(win.navigator, "storage", {
         configurable: true,
         value: makeOpfsStub({ library: libraryFiles })
     });
 
+    const store = Object.assign({}, localStore);
     win.chrome = {
         storage: {
             local: {
                 get(defaults, cb) {
                     const out = typeof defaults === "object" && defaults !== null ? Object.assign({}, defaults) : {};
+                    for (const k of Object.keys(out)) {
+                        if (Object.prototype.hasOwnProperty.call(store, k)) out[k] = store[k];
+                    }
                     cb(out);
                 },
-                set(_items, cb) { if (cb) cb(); }
+                set(items, cb) {
+                    const changes = {};
+                    for (const [k, v] of Object.entries(items || {})) {
+                        changes[k] = { oldValue: store[k], newValue: v };
+                        store[k] = v;
+                    }
+                    for (const fn of localListeners) fn(changes, "local");
+                    if (cb) cb();
+                }
             },
             sync: {
                 get(defaults, cb) {
@@ -105,18 +127,23 @@ async function bootLibrary({ hash = "", libraryFiles = {} } = {}) {
                 set(_items, cb) { if (cb) cb(); }
             },
             onChanged: {
-                addListener() {}
+                addListener(fn) { localListeners.push(fn); }
             }
         },
         runtime: {
             lastError: null,
             sendMessage(msg, cb) {
+                sentMessages.push(msg);
+                if (typeof onMessage === "function") {
+                    const handled = onMessage(msg, cb, store, localListeners);
+                    if (handled !== undefined) return;
+                }
                 if (!cb) return;
-                if (msg && msg.action === "bookmarkGetState") {
-                    cb({ state: { version: 1, items: [], lastJob: null } });
+                if (msg && msg.action === "bookmarkGet") {
+                    cb({ result: "success", state: { v: 1, items: [], collapsed: false } });
                     return;
                 }
-                cb({ ok: true });
+                cb({ result: "success" });
             },
             onMessage: {
                 addListener() {}
@@ -129,6 +156,8 @@ async function bootLibrary({ hash = "", libraryFiles = {} } = {}) {
 
     vm.runInContext(bundleCode, dom.getInternalVMContext());
     await flushAsync();
+    dom.sentMessages = sentMessages;
+    dom.pageErrors = pageErrors;
     return dom;
 }
 
@@ -212,5 +241,124 @@ describe("library.html UI wiring (rail navigation + Browse #showMore)", () => {
         largeMore.click();
         assert.strictEqual(largeDoc.querySelectorAll("#results .card").length, 205);
         assert.strictEqual(largeMore.hidden, true, "#showMore must hide once all 205 rows are displayed");
+
+        // 3) Toggling a tag chip resets shownCount back to 200 (consistent with search/sort).
+        const firstChip = largeDoc.querySelector("#chipSidebar button.chip");
+        assert.ok(firstChip, "expected tag chip in #chipSidebar");
+        firstChip.click();
+        assert.strictEqual(largeDoc.querySelectorAll("#results .card").length, 200);
+        assert.strictEqual(largeMore.hidden, false, "chip toggle resets window back to 200 with Show 5 more visible");
+    });
+
+    it("tolerates arbitrary characters in location.hash without throwing a selector SyntaxError", async () => {
+        const dom = await bootLibrary({ hash: "#foo'bar[baz]" });
+        assert.deepStrictEqual(dom.pageErrors, []);
+        const visible = Array.from(dom.window.document.querySelectorAll("#libraryContent > section[data-name]"))
+            .filter((sec) => !sec.hidden)
+            .map((sec) => sec.getAttribute("data-name"));
+        assert.deepStrictEqual(visible, ["browse"]);
+    });
+
+    it("sends canonical site:id composite keys from History Bookmark, Queue forced re-download, and multi-site Queue row controls", async () => {
+        const bookmarkItems = [
+            {
+                id: "1234", site: "nhentai", title: "NH 1234", thumbnail: "", pages: 12,
+                source: "paste", sourceUrl: "", addedAt: 1000, selected: false, status: "saved", error: "", filename: ""
+            },
+            {
+                id: "1234", site: "tailspace", title: "TS 1234", thumbnail: "", pages: 8,
+                source: "paste", sourceUrl: "", addedAt: 2000, selected: true, status: "done", error: "", filename: "TS.cbz"
+            }
+        ];
+        const dom = await bootLibrary({
+            localStore: {
+                downloadHistory: {
+                    "tailspace:1234": { filename: "TS.cbz", when: 1700000500000 }
+                }
+            },
+            onMessage(msg, cb) {
+                if (!cb) return undefined;
+                if (msg.action === "bookmarkGet") {
+                    cb({ result: "success", state: { v: 1, items: bookmarkItems, collapsed: false } });
+                    return true;
+                }
+                if (msg.action === "historyPresent") {
+                    cb({ result: "success", ids: ["tailspace:1234"] });
+                    return true;
+                }
+                return undefined;
+            }
+        });
+        const doc = dom.window.document;
+
+        // A) History Bookmark button must send "tailspace:1234" (site:id), NOT "1234:tailspace".
+        const historyBookmarkBtn = doc.querySelector("#visitedList .row button");
+        assert.ok(historyBookmarkBtn, "expected ghost-download row in #visitedList");
+        historyBookmarkBtn.click();
+        await flushAsync();
+        const historyAdd = dom.sentMessages.find((m) => m.action === "bookmarkAdd");
+        const historyEnrich = dom.sentMessages.find((m) => m.action === "bookmarkEnrich");
+        assert.ok(historyAdd, "expected bookmarkAdd from History");
+        assert.strictEqual(historyAdd.items[0].id, "tailspace:1234");
+        assert.ok(historyEnrich, "expected bookmarkEnrich from History");
+        assert.deepStrictEqual(Array.from(historyEnrich.ids), ["tailspace:1234"]);
+
+        // B) Multi-site Queue row controls (select + remove) must send "tailspace:1234", NOT bare "1234".
+        const queueRows = doc.querySelectorAll("#queueList .nhdwBmRow");
+        assert.strictEqual(queueRows.length, 2);
+        const tsRow = queueRows[1];
+        const tsCheckbox = tsRow.querySelector("input.nhdwBmSelect");
+        tsCheckbox.checked = false;
+        tsCheckbox.dispatchEvent(new dom.window.Event("change"));
+        const selectMsg = dom.sentMessages.find((m) => m.action === "bookmarkSelect");
+        assert.ok(selectMsg, "expected bookmarkSelect");
+        assert.deepStrictEqual(Array.from(selectMsg.ids), ["tailspace:1234"]);
+
+        const tsRemove = tsRow.querySelector("button.nhdwBmRemove");
+        tsRemove.click();
+        const removeMsg = dom.sentMessages.find((m) => m.action === "bookmarkRemove");
+        assert.ok(removeMsg, "expected bookmarkRemove");
+        assert.deepStrictEqual(Array.from(removeMsg.ids), ["tailspace:1234"]);
+
+        // C) Queue "include already downloaded" + Download selected must re-download "tailspace:1234"
+        //    rather than skipping it because forced keys were inverted ("1234:tailspace").
+        const includeBox = doc.querySelector(".queueToolbar label.check input[type='checkbox']");
+        includeBox.checked = true;
+        includeBox.dispatchEvent(new dom.window.Event("change"));
+        const downloadSelected = doc.getElementById("queueDownloadSelected");
+        downloadSelected.click();
+        await flushAsync();
+        const dlJob = dom.sentMessages.find((m) => m.action === "downloadAllDoujinshis");
+        assert.ok(dlJob, "include-already-downloaded must actually dispatch downloadAllDoujinshis instead of skipping");
+        assert.strictEqual(dlJob.site, "tailspace");
+        assert.ok(Object.prototype.hasOwnProperty.call(dlJob.allDoujinshis, "1234"));
+    });
+
+    it("wires browser fetch into Watch Refresh so clicking Refresh fetches listings instead of failing", async () => {
+        const fetchedUrls = [];
+        const dom = await bootLibrary({
+            libraryFiles: { "nhentai.jsonl": buildLargeIndexJsonl(2) },
+            localStore: {
+                libraryWatches: [
+                    { id: "w1", site: "nhentai", tagIds: [2], label: "wholesome", createdAt: 1000, lastRefresh: null, lastError: "", newKeys: [] }
+                ]
+            },
+            async fetchImpl(url) {
+                fetchedUrls.push(String(url));
+                return {
+                    status: 200,
+                    headers: { get: () => "application/json" },
+                    async text() { return JSON.stringify({ result: [] }); }
+                };
+            }
+        });
+        const doc = dom.window.document;
+        const refreshBtn = doc.querySelector("#watchBar .watchRow button");
+        assert.ok(refreshBtn && !refreshBtn.disabled, "expected enabled Watch Refresh button");
+        refreshBtn.click();
+        await flushAsync(16);
+        assert.strictEqual(fetchedUrls.length, 1, "clicking Refresh must invoke window.fetch for the watched tag");
+        assert.ok(fetchedUrls[0].includes("tag_id=2") && fetchedUrls[0].includes("sort=date"));
+        assert.ok(!doc.getElementById("watchStatus").textContent.includes("no fetch implementation"));
     });
 });

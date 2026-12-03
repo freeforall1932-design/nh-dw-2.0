@@ -16,6 +16,7 @@
 
 import { BookmarkItem, BookmarkState } from "../utils/bookmarkQueue";
 import { bookmarkHistoryName, bookmarkIsDownloaded } from "../utils/bookmarkFilters";
+import { toGalleryKey } from "../utils/siteKeys";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K): HTMLElementTagNameMap[K] {
     return document.createElement(tag);
@@ -55,6 +56,7 @@ export interface BookmarkRowDeps {
 }
 
 export function buildBookmarkRow(item: BookmarkItem, deps: BookmarkRowDeps): HTMLElement {
+    const key = toGalleryKey(item.id, item.site);
     const row = el("div");
     row.className = "nhdwBmRow nhdwBmStatus-" + item.status;
 
@@ -64,7 +66,7 @@ export function buildBookmarkRow(item: BookmarkItem, deps: BookmarkRowDeps): HTM
     select.checked = item.selected;
     select.title = "Include this title in Download selected";
     select.addEventListener("change", () => {
-        deps.send({ action: "bookmarkSelect", ids: [item.id], selected: select.checked }).then((response) => {
+        deps.send({ action: "bookmarkSelect", ids: [key], selected: select.checked }).then((response) => {
             if (response && response.state) {
                 deps.applyState(response.state);
             }
@@ -81,11 +83,11 @@ export function buildBookmarkRow(item: BookmarkItem, deps: BookmarkRowDeps): HTM
     dragHandle.title = "Drag to reorder - the queue downloads in this order";
     dragHandle.setAttribute("draggable", "true");
     dragHandle.addEventListener("dragstart", (event: any) => {
-        deps.dragging.set(item.id);
+        deps.dragging.set(key);
         row.className = row.className + " nhdwBmDragging";
         if (event && event.dataTransfer && typeof event.dataTransfer.setData === "function") {
             // Firefox refuses to start a drag without data in the transfer.
-            try { event.dataTransfer.setData("text/plain", item.id); } catch (_) { /* ignore */ }
+            try { event.dataTransfer.setData("text/plain", key); } catch (_) { /* ignore */ }
         }
     });
     dragHandle.addEventListener("dragend", () => {
@@ -99,7 +101,7 @@ export function buildBookmarkRow(item: BookmarkItem, deps: BookmarkRowDeps): HTM
     // only asks for the move and repaints from the state it gets back.
     row.addEventListener("dragover", (event: any) => {
         const draggingId = deps.dragging.get();
-        if (draggingId === null || draggingId === item.id) {
+        if (draggingId === null || draggingId === key) {
             return;
         }
         if (event && typeof event.preventDefault === "function") {
@@ -119,12 +121,12 @@ export function buildBookmarkRow(item: BookmarkItem, deps: BookmarkRowDeps): HTM
         }
         const movingId = deps.dragging.get();
         deps.dragging.set(null);
-        if (movingId === null || movingId === item.id) {
+        if (movingId === null || movingId === key) {
             return;
         }
         // The target index is resolved from the CALLER's current state: the
         // caller owns the list snapshot this row was rendered from.
-        deps.reorder(movingId, item.id);
+        deps.reorder(movingId, key);
     });
 
     // Thumbnail. Display only: a remote <img> needs no host permission, and no
@@ -174,7 +176,7 @@ export function buildBookmarkRow(item: BookmarkItem, deps: BookmarkRowDeps): HTM
     removeButton.textContent = "\u00d7";
     removeButton.title = "Take this title off the bookmark list (nothing is un-downloaded)";
     removeButton.addEventListener("click", () => {
-        deps.send({ action: "bookmarkRemove", ids: [item.id] }).then((response) => {
+        deps.send({ action: "bookmarkRemove", ids: [key] }).then((response) => {
             if (response && response.state) {
                 deps.applyState(response.state);
             }

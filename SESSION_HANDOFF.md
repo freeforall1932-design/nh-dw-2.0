@@ -4,11 +4,17 @@
 
 **Status:** Post-PR #58 (`INDEXER_PLAN.md` Phases 1–6) review fixes landed + full multi-session architecture & roadmap written to **[LIBRARIAN_AND_MULTIROOT_PLAN.md](LIBRARIAN_AND_MULTIROOT_PLAN.md)** and **[WORKLIST.md](WORKLIST.md)**.
 
-### 1. What Shipped in This Session (Verified Green Offline)
-- **Fixed two `library.html` / `src/library/library.ts` regressions (red-first via `test/library-ui.test.js`):**
-  1. `wireRail()` (`NHDW_Extension_v3.0.0/src/library/library.ts`): `"main > section[data-name]"` matched 0 elements because sections sit under `<main class="libraryShell"><div id="libraryContent">`. Fixed to `"#libraryContent > section[data-name]"` (restores rail button clicks + `library.html#queue` direct landing).
-  2. `renderResults()` (`NHDW_Extension_v3.0.0/src/library/library.ts`): `more.hidden = refs.length > shownCount` was inverted; fixed to `more.hidden = refs.length <= shownCount`.
-- **Rebuilt & Verified:** `npm run build` (updated committed `js/library.js`), `test/library-ui.test.js` appended to `package.json`, and `npm test`, `npm run test:smoke`, `npm run test:e2e`, `npm run package:chrome`, and `test/package-chrome.test.js` all exit `0`.
+### 1. What Shipped in This Session (Verified Green Offline, PR #59)
+- **Fixed 8 `library.html` / `src/library/*` bugs + extended CSS budget gate (red-first via `test/library-ui.test.js` & `test/theme-budget.test.js`):**
+  1. `wireRail()` (`src/library/library.ts`): `"main > section[data-name]"` → `"#libraryContent > section[data-name]"` (restores rail button clicks + `library.html#queue` direct landing).
+  2. `renderResults()` (`src/library/library.ts`): `more.hidden = refs.length > shownCount` → `more.hidden = refs.length <= shownCount`.
+  3. `refreshWatch()` (`src/library/watchRefresh.ts`) & `refreshOneWatch()` (`src/library/library.ts`): wired browser `fetch` into Watch Refresh (`globalThis.fetch` fallback + `stopped: true` when unavailable) — previously every Watch Refresh in `library.html` failed immediately with `"no fetch implementation available in this context"`.
+  4. `renderVisited()` & `queueDownloadSelection()` (`src/library/library.ts`): fixed 3 reversed `composeGalleryKey(id, site)` calls that emitted `"<id>:<site>"`, fixing History one-click Bookmark and Queue `"include already downloaded"` forced re-downloads.
+  5. `buildBookmarkRow()` (`src/library/queueRows.ts`) & `queueRowDeps.reorder` (`src/library/library.ts`): replaced bare `item.id` with composite `toGalleryKey(item.id, item.site)` for row select, remove (`×`), and drag-reorder across non-`nhentai` sites.
+  6. `renderChips()`, `boot()`, & `wireBackups()` (`src/library/library.ts`): reset `shownCount = WINDOW_STEP` on tag-chip click; replaced unescaped `location.hash` `querySelector` string interpolation with safe dataset lookup; reloaded watches, dead marks, and history marks immediately after backup import and on `DEAD_MARKS_STORAGE` updates.
+  7. `test/theme-budget.test.js`: extended style-budget hex-literal & stylesheet-order assertions to `library.html`, `css/library.css`, and `css/queueRows.css`.
+- **Authored Phases 7–12 Plan & Skills Intake (`LIBRARIAN_AND_MULTIROOT_PLAN.md` §1–§8):** includes KoboldCpp Colab Vision-not-OCR design, Mihon `Sources` + `.pack` sample slices (`1-5`/`6-10`/`1-10`), multi-drive `D:`/`E:` offline skip + reconnect duplicate reconciler, C# WebView2 `.exe` architecture, `Hitomi-Downloader` repo research instructions, and owner skill-repo mapping (`skills-repo`, `skills`, `dionysus`, `rea-fork`).
+- **Rebuilt & Verified:** `npm run build` (updated committed `js/library.js`), `npm test` (1,032 passing), `npm run test:smoke`, `npm run test:e2e`, and `npm run package:chrome` all exit `0`.
 
 ### 2. Standing Owner Constraints & Architecture Decisions for Next Sessions
 1. **KoboldCpp Colab Backend (`freeforall1932-design/koboldcpp`, branch `arena/e3c891f5-koboldcpp`):**
@@ -30,11 +36,16 @@
    - Direct Android `.apk`/`.dex` Mihon extensions cannot execute in MV3; instead, port Keiyoushi `lib-multisrc` theme engines (`Madara`, `MangaThemesia`, `WPComics`, `FoolSlide`) in TypeScript + JSON descriptors harvested via user-gesture `activeTab`, with an optional Suwayomi-Server / `.tachibk` bridge.
 6. **Standalone Windows `.exe` in C# (`gifscythe` Sandbox Playbook) & `Hitomi-Downloader` (`ON HOLD`):**
    - **Sandbox environment truth (verified 2026-12-03, matching `freeforall1932-design/gifscythe` `csharp/README.md` & `UNIVERSAL_AGENT_CONTEXT_v4.md`):** Sandbox has `node v22.22.3`, `python3 3.11.2`, `gcc 12.2.0` (Linux), and **no `dotnet` SDK, `mingw-w64`, `wine`, or NuGet network egress**. Per `gifscythe`'s lessons (`build_qt6_local.sh` vs `csharp-spike`), avoid C/C++/Qt manual memory & 15-minute source builds; use **C# (.NET 8/9) + WebView2 (`Nhdw.Desktop`)** with automatic GC, `System.Text.Json` source-gen, `AddHostObjectToScript` mounting `library.html` directly, native `DriveInfo.GetDrives()` `D:`/`E:` hotplug, local `npm test` verification in sandbox, and `dotnet publish -r win-x64 --self-contained` on GitHub Actions `windows-latest` (workflow staged in `NHDW_Extension_v3.0.0/ci/pending-workflows/`, never `.github/workflows/**`).
-   - **`Hitomi-Downloader` (`freeforall1932-design/Hitomi-Downloader`) — `ON HOLD`:** Owner instructed to hold `Hitomi-Downloader` work until the latest release `.exe` and test `.exe` finish arriving on Google Drive. Repo recon (`main @ 5add604`) confirmed 72 Python extractors in `src/extractor/*_downloader.py`, unpublished compiled GUI/history core inside the `.exe`, and no upstream OSS license file. Ready to wire as a sidecar downloader + SQLite/history reader (or UI/plugin adaptation) once the Google Drive `.exe` builds arrive.
+   - **`Hitomi-Downloader` (`https://github.com/freeforall1932-design/Hitomi-Downloader`) — `ON HOLD`:** Right now there are only 2 archives (`Hitomi-Downloader-master.zip` and `Hitomi Downloader.tar`) in that repo; the owner will upload the latest release `.exe` and test `.exe` there later. Keep Phase 12 on hold until uploaded; when resumed, follow `LIBRARIAN_AND_MULTIROOT_PLAN.md` §7.3 to inspect the repo as a complete setup (release `.exe` + test `.exe` + 72 Python extractors), map its RPC/CLI job seam + download-history DB schema, and wire C# `Nhdw.Desktop` / Library UI + history sync over clean licensing boundaries.
+7. **Owner Skill Repositories Mapped to Build Plan (`LIBRARIAN_AND_MULTIROOT_PLAN.md` §8):**
+   - `freeforall1932-design/skills-repo` (`.claude/skills/one-skill/`): `code-craft.md` (deep-module seam TDD), `ui-craft.md` + `responsive-access.md` + `scripts/contrast-check.py` (anti-slop UI + WCAG AA checks), `secure-and-harden.md` (boundary sanitization + offline-vs-live proof honesty), `think-first.md` (additive sidecars).
+   - `freeforall1932-design/skills`: `DESIGN-IT-TWICE.md`, `domain-modeling`, `diagnosing-bugs`, `code-review`.
+   - `freeforall1932-design/dionysus`: `UNIVERSAL_AGENT_CONTEXT_v4.md` + `ui-behaviour-contract.md` (sandbox/CI honesty + UI state inventory) and `subprocess-engine.md` §6 (stage-then-promote `.tmp` writes, verify-before-delete on `D:`/`E:` duplicates, `ArgumentList` sidecar spawning).
+   - `freeforall1932-design/rea-fork`: binary/PyInstaller/RPC/DB recon workflow for Phase 12 (`Hitomi-Downloader`).
 
 ### 3. Next Session Pickup Order
 1. Run mandatory review check on `git log -1 -p` / working tree (`npm ci && npm test` in `NHDW_Extension_v3.0.0/`).
-2. Execute the next chosen slice from `WORKLIST.md` (`Phase 7: Multi-Volume Storage & Reconciler` → `Phase 8: Sources Tab & Slice/Sample Pack Indexer` → `Phase 9: KoboldCpp Client & Chat` → `Phase 10: VLM Task Loop` → `Phase 11: C# WebView2 Desktop .exe`; keep `Phase 12: Hitomi-Downloader` **ON HOLD** until owner supplies Google Drive `.exe`s).
+2. Execute the next chosen slice from `WORKLIST.md` (`Phase 7: Multi-Volume Storage & Reconciler` → `Phase 8: Sources Tab & Slice/Sample Pack Indexer` → `Phase 9: KoboldCpp Client & Chat` → `Phase 10: VLM Task Loop` → `Phase 11: C# WebView2 Desktop .exe`; keep `Phase 12: Hitomi-Downloader` **ON HOLD** until the release `.exe` and test `.exe` are uploaded to `https://github.com/freeforall1932-design/Hitomi-Downloader`).
 
 ---
 

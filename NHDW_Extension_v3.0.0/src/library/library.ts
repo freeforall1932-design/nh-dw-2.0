@@ -36,7 +36,7 @@ import {
 } from "./invertedIndex";
 import { buildSampleIndex } from "./sampleIndex";
 import { deleteIndexFile, libraryUsageEstimate, loadAllIndexes, saveIndexFile } from "./libraryStore";
-import { composeGalleryKey } from "../utils/siteKeys";
+import { composeGalleryKey, toGalleryKey } from "../utils/siteKeys";
 import { clearVisits, listAllVisits, VisitedEntry } from "../utils/visitedLog";
 import { DOWNLOAD_HISTORY_KEY } from "../utils/downloadHistory";
 import type { BookmarkCandidate } from "../utils/bookmarkQueue";
@@ -280,6 +280,7 @@ function renderChips(): void {
                 chip.addEventListener("click", () => {
                     if (source.activeChips.has(tagId)) source.activeChips.delete(tagId);
                     else source.activeChips.add(tagId);
+                    shownCount = WINDOW_STEP;
                     renderChips();
                     renderResults();
                 });
@@ -585,6 +586,7 @@ async function refreshOneWatch(watch: Watch): Promise<void> {
     status.textContent = "Refreshing " + watch.label + " (" + watch.site + ") — newest first, one tag at a time…";
     const outcome = await refreshWatch(watch, { site: source.meta.site, rows: source.rows, tags: source.tags }, {
         apiKey: apiKey || undefined,
+        fetchImpl: typeof fetch === "function" ? fetch.bind(window) : undefined,
     });
     // Replace the source with the merged state and persist it.
     const meta: IndexMeta = {
@@ -812,9 +814,10 @@ async function renderVisited(): Promise<void> {
             bookmarkButton.disabled = true;
             // Composite key: the worker splits it into site + id, so a
             // non-nhentai visit lands on its own site (house siteKeys rule).
+            const entryKey = composeGalleryKey(entry.site, entry.id);
             sendWorker({
                 action: "bookmarkAdd",
-                items: [{ id: composeGalleryKey(entry.id, entry.site), source: "paste" as const, sourceUrl: "" }]
+                items: [{ id: entryKey, source: "paste" as const, sourceUrl: "" }]
             }).then((response) => {
                 if (response === null) {
                     bookmarkButton.disabled = false;
@@ -822,7 +825,7 @@ async function renderVisited(): Promise<void> {
                     return;
                 }
                 bookmarkButton.textContent = "Queued ✓";
-                void sendWorker({ action: "bookmarkEnrich", ids: [composeGalleryKey(entry.id, entry.site)] });
+                void sendWorker({ action: "bookmarkEnrich", ids: [entryKey] });
             });
         });
         actions.appendChild(bookmarkButton);
@@ -1540,6 +1543,10 @@ function boot(): void {
                 thumbMode = normalizeThumbMode(changes[THUMB_MODE_STORAGE].newValue);
                 renderResults();
             }
+            if (area === "local" && changes && changes[DEAD_MARKS_STORAGE]) {
+                deadMarks = new Set(normalizeDeadMarks(changes[DEAD_MARKS_STORAGE].newValue));
+                renderResults();
+            }
         });
     } catch (_) { /* default mode stands without storage */ }
     wireTheme();
@@ -1565,8 +1572,9 @@ function boot(): void {
     // button): land directly on that rail section.
     const hash = (location.hash || "").replace("#", "");
     if (hash !== "") {
-        const target = document.querySelector<HTMLButtonElement>("#rail button[data-section='" + hash + "']");
-        if (target !== null) {
+        const target = Array.from(document.querySelectorAll<HTMLButtonElement>("#rail button[data-section]"))
+            .find((button) => button.dataset.section === hash);
+        if (target) {
             target.click();
         }
     }
@@ -1705,7 +1713,7 @@ const queueRowDeps = (): BookmarkRowDeps => ({
         set: (id: string | null) => { queueDraggingId = id; }
     },
     reorder: (movingId: string, targetId: string) => {
-        const targetIndex = bookmarkState.items.map((candidate) => candidate.id).indexOf(targetId);
+        const targetIndex = bookmarkState.items.findIndex((candidate) => toGalleryKey(candidate.id, candidate.site) === targetId);
         if (targetIndex === -1) {
             return;
         }
@@ -1996,7 +2004,7 @@ async function queueAddPasted(downloadNow: boolean): Promise<void> {
 
 async function queueDownloadSelection(): Promise<void> {
     const forced: string[] = queueIncludeAlready
-        ? bookmarkState.items.filter((item) => item.selected).map((item) => composeGalleryKey(item.id, item.site))
+        ? bookmarkState.items.filter((item) => item.selected).map((item) => toGalleryKey(item.id, item.site))
         : [];
     const plan = planBookmarkDownload(bookmarkState, queueHistoryKeys, forced);
     if (plan.download.length === 0) {
@@ -2408,7 +2416,13 @@ function wireBackups(): void {
         ($("backupImportFile") as HTMLInputElement).click();
     });
     $("backupImportFile").addEventListener("change", (event) => {
-        void importBackupFile(backupDeps, event.currentTarget as HTMLInputElement);
+        void importBackupFile(backupDeps, event.currentTarget as HTMLInputElement).then(async () => {
+            await loadWatches();
+            renderWatchBar();
+            renderWatchSettings();
+            await refreshDeadMarksStatus();
+            await refreshQueueHistoryMarks();
+        });
     });
 }
 
