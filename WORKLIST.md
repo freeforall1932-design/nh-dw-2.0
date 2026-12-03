@@ -1,5 +1,62 @@
 # Worklist — nh-dw-2.0
 
+## Active Multi-Session Roadmap (Updated 2026-12-03, Branch `arena/a2ffbc95-nh-dw-2-0`)
+
+Full architectural spec & module contracts: **[LIBRARIAN_AND_MULTIROOT_PLAN.md](LIBRARIAN_AND_MULTIROOT_PLAN.md)** (builds on **[INDEXER_PLAN.md](INDEXER_PLAN.md)** Phases 1–6 merged in PR #58 / `07d2976`).
+
+### Completed in 2026-12-03 Review, Pre-Merge Audit & Planning Pass
+- [x] **Fixed 8 `library.html` / `src/library/*` bugs + closed CSS budget test gap (red-first, `test/library-ui.test.js` & `test/theme-budget.test.js`):**
+  1. `wireRail()` (`src/library/library.ts`): changed `"main > section[data-name]"` → `"#libraryContent > section[data-name]"` so clicking rail buttons (`Browse / Bookmarks / History / Queue / Settings`) and opening `library.html#queue` switch sections properly.
+  2. `renderResults()` (`src/library/library.ts`): changed `more.hidden = refs.length > shownCount` → `more.hidden = refs.length <= shownCount` so `#showMore` hides when `<= 200` rows match and paginates when `> 200` match.
+  3. `refreshWatch()` (`src/library/watchRefresh.ts`) & `refreshOneWatch()` (`src/library/library.ts`): wired browser `fetch` into Watch Refresh (defaulting `fetchImpl` to `globalThis.fetch` and setting `stopped: true` when unavailable) — previously every Watch Refresh in `library.html` immediately aborted with `"no fetch implementation available in this context"`.
+  4. `renderVisited()` & `queueDownloadSelection()` (`src/library/library.ts`): fixed 3 reversed `composeGalleryKey(id, site)` calls to canonical `"<site>:<id>"` (`composeGalleryKey(entry.site, entry.id)` / `toGalleryKey(item.id, item.site)`), fixing broken History one-click Bookmark and broken Queue `"include already downloaded"` forced re-downloads.
+  5. `buildBookmarkRow()` (`src/library/queueRows.ts`) & `queueRowDeps.reorder` (`src/library/library.ts`): switched select, remove (`×`), and drag-reorder IDs from bare `item.id` (which misrouted non-`nhentai` rows to `nhentai:<id>`) to composite `toGalleryKey(item.id, item.site)`.
+  6. `renderChips()`, `boot()`, & `wireBackups()` (`src/library/library.ts`): reset `shownCount = WINDOW_STEP` on tag-chip toggles; replaced unescaped `location.hash` `querySelector` interpolation (threw `SyntaxError` on hashes with quotes/brackets) with dataset matching; refreshed watches, dead marks, and history immediately after backup import and on `DEAD_MARKS_STORAGE` changes.
+  7. `test/theme-budget.test.js`: extended token/hex-literal style budget checks to `library.html`, `css/library.css`, and `css/queueRows.css`; rebuilt `js/library.js` and `dist/nhdw-chrome-3.15.0.zip` with all unit, smoke, and e2e suites passing.
+- [x] **Cataloged useful skills across owner skill repositories (`LIBRARIAN_AND_MULTIROOT_PLAN.md` §8):** mapped `freeforall1932-design/skills-repo` (`one-skill-code`, `one-skill-design` + `scripts/contrast-check.py`, `secure-and-harden.md`, `think-first.md`), `freeforall1932-design/skills` (`DESIGN-IT-TWICE.md`, `domain-modeling`, `code-review`, `diagnosing-bugs`), `freeforall1932-design/dionysus` (`UNIVERSAL_AGENT_CONTEXT_v4.md`, `ui-behaviour-contract.md`, `subprocess-engine.md` §6 stage-then-promote & verify-before-delete), and `freeforall1932-design/rea-fork` (Phase 12 `.exe` recon).
+
+### Ordered Queue for Next Sessions (Phase 7 → Phase 12)
+
+- [ ] **Phase 7 — Multi-Drive / Multi-Root Storage (`D:`, `E:`, OPFS) & Reconnect Duplicate Reconciler** (`LIBRARIAN_AND_MULTIROOT_PLAN.md` §4)
+  - Upgrade single-handle `dataRoot.ts` into `volumeManager.ts` (`LIBRARY_DB_VERSION = 4` `volumes` store + `<root>/.nhdw-volume.json` + `<root>/library/volume-ledger.json`, auto-migrating any existing `dataRoot` handle).
+  - **Graceful offline behavior:** probe both `queryPermission()` and a real directory/file touch so an unplugged external drive (`E:`) cleanly marks itself `offline (skipped)` with **zero errors**, leaving `D:` 100% functional and routing new downloads/slices to `D:`.
+  - **Reconnect duplicate reconciliation:** when `E:` is plugged back in, deduplicate `(site, id)` live in memory and run `volumeReconcile.ts` across archives (`.zip`/`.cbz`/`.pdf`), slice `.jsonl` indexes, and sample packs (`1-5` / `6-10` / `1-10`). Surface a non-destructive banner + drawer (`Keep on E:, delete on D:` / `Keep on D:, delete on E:` / `Move new D: items to E:`), always verifying `getFile().size > 0` on the kept drive before deleting any duplicate.
+
+- [ ] **Phase 8 — Mihon-Style `Sources` Rail Tab, Offline Tag-Slice Indexing & Sample Page Packs** (`LIBRARIAN_AND_MULTIROOT_PLAN.md` §2–§3)
+  - Promote `Sources` from `Settings` to a top-level `#rail` section (`Browse | Chat | Sources | Bookmarks | History | Queue | Settings`) showing installed adapters, per-drive counts, and capability pills.
+  - **`Build offline slice…` workflow:** index a specific tag slice (e.g. `nhentai` · `+language:english +tag:wholesome +tag:vanilla`) to a chosen drive (`D:` or `E:`) with selectable offline asset tiers:
+    - `[x]` `title` + `tags` + core row metadata (always included)
+    - `[x]` cover `thumbnail` (default on)
+    - `[ ]` optional `sample images` with radio presets **`1-5`** (default when enabled; prefers 3–5 opening pages), **`6-10`**, and **`1-10`**, packed per gallery into single seekable `.pack` files (`<root>/samples/<site>/<shard>/<id>__<range>.pack`) to avoid thousands of tiny loose files on external USB drives.
+  - **Mihon source add-on path (no JVM `.apk`/`.dex` in MV3):** port Keiyoushi `lib-multisrc` shared theme engines (`Madara`, `MangaThemesia`, `WPComics`, `FoolSlide`) as declarative TypeScript engines + `tools/indexer/import-keiyoushi-multisrc.js` JSON descriptors (harvesting via user-gesture `activeTab`, zero `<all_urls>`), plus optional Suwayomi-Server / `.tachibk` backup import bridge.
+
+- [ ] **Phase 9 — KoboldCpp Cloudflare Tunnel Connector & Librarian `Chat` Tab** (`LIBRARIAN_AND_MULTIROOT_PLAN.md` §1 & §5)
+  - Connect `library.html` via standard browser CORS (`fetch` + `stream: true` SSE — **zero changes to `manifest.json` `host_permissions`**) to the owner's `freeforall1932-design/koboldcpp` Colab tunnel (`https://*.trycloudflare.com` or pasted `KCPP_ENDPOINT_JSON: {...}` line, supporting optional `--password` Bearer token and `bypass-tunnel-reminder: true` for LocalTunnel fallback).
+  - **Model baseline:** works out of the box with Colab's default preset (`"Gemma4 E4B Uncensored (General)"` + `mmproj-BF16.gguf`, 40k ctx) AND dynamically adapts to any swapped model via `GET /api/extra/version` (`vision`, `embeddings`, `jinja`, `protected`).
+  - Public-library catalog desk UI (`section[data-name="chat"]`) adhering strictly to `DESIGN_REFERENCE.md` (`css/theme.css` ≤ 15 tokens untouched) + local probabilistic soft-tag ranker (`softRank.ts`: `MUST_HAVE` bitset filter + `MUST_NOT` exclusions like `NOT full color` + IDF-weighted `SOFT_BOOST` tag hypotheses where missing a guessed tag never drops a candidate).
+
+- [ ] **Phase 10 — Delegated `"Task"` Mode & True Multimodal Vision Search (Vision, NEVER OCR)** (`LIBRARIAN_AND_MULTIROOT_PLAN.md` §1.4 & §5.2–§5.3)
+  - **Owner constraint — True VLM Vision, NOT OCR:** OCR cannot perceive hair color, outfits, art style, or color-cover vs. monochrome-interior pages. Example target query: *"thumbnail is a kid in a sundress with white hair, colored on thumbnail only — not full color"*:
+    1. Exclude/penalize `tag:full color`; soft-boost dictionary matches (`white hair`, `sundress`, etc. where present in that source's tags, without hard-filtering sources like `nhentai` that omit hair/dress tags).
+    2. Run fast local `OffscreenCanvas` HSV saturation pre-check (`cover` colored `S > 0.10` + interior sample pages `2–5` monochrome `S < 0.04`).
+    3. Batch candidate covers & early sample pages (`<= 448px` JPEG, 4 images/call, `stream: true`) to the Colab VLM (`Gemma4 E4B` default or other VLM with `--mmproj`) to score visual traits and persist synthetic visual tags (`vtag:white hair`, `vtag:sundress`, `vtag:color-cover-mono-pages`) into `<root>/library/visual-tags/<site>.jsonl` for instant future offline hits.
+  - **Gemini-style Delegated `"Task"` Loop (`librarianTask.ts`):** TypeScript-owned `TaskBlackboard` state machine running in `library.html` (checkpointed to IndexedDB, `Pause / Steer / Stop` controls, bounded ≤2.5k-token per-step prompts, OpenAI `tools` when `jinja: true` + `json_object` fallback).
+
+- [ ] **Phase 11 — Standalone Windows `.exe` in C# / .NET (`Nhdw.Desktop`)** (`LIBRARIAN_AND_MULTIROOT_PLAN.md` §7.1–§7.2)
+  - **Owner architecture choice:** **C# (.NET 8/9)** instead of C/C++/Qt — automatic garbage collection (`GC`), `System.Text.Json` source-gen DTO mapping, and `Microsoft.Web.WebView2` (`AddHostObjectToScript` / JSON-RPC) mounting our existing `library.html` + `js/library.js` directly inside a native Windows `.exe` with native `DriveInfo.GetDrives()` `D:`/`E:` hotplug (zero browser folder-permission prompts, zero UI rewrite from scratch).
+  - Incorporates the verified sandbox lessons from `freeforall1932-design/gifscythe` (`csharp/README.md`, `docs/planning/PLANNING.md` §2, `UNIVERSAL_AGENT_CONTEXT_v4.md`): Arena sandboxes have `node` v22 / `python3` / `gcc` (Linux) and **no local `dotnet` SDK or NuGet egress**, so UI + TS bridge tests run locally via `npm test` while `dotnet test` + `dotnet publish -r win-x64 --self-contained` run on GitHub Actions `windows-latest` (staged via `NHDW_Extension_v3.0.0/ci/pending-workflows/` per repo workflow rule).
+
+- [ ] **⏸️ Phase 12 — `Hitomi-Downloader` Repo Research & Engine / UI Integration — `ON HOLD` (Owner Instruction, 2026-12-03)** (`LIBRARIAN_AND_MULTIROOT_PLAN.md` §7.3)
+  - **Target repo:** **`https://github.com/freeforall1932-design/Hitomi-Downloader`** *(right now there are only 2 archives in that repo — `Hitomi-Downloader-master.zip` and `Hitomi Downloader.tar`; the owner will upload the latest release `.exe` and test `.exe` there later. Keep ON HOLD until uploaded / owner lifts hold).*
+  - **Task when resumed (execute assuming `https://github.com/freeforall1932-design/Hitomi-Downloader` already has the latest release `.exe`, test `.exe`, and source archives set up):**
+    1. Pull and inspect `https://github.com/freeforall1932-design/Hitomi-Downloader` (release `.exe`, test `.exe`, and the 72 `src/extractor/*_downloader.py` modules) using `rea-fork` / PyInstaller / binary-layout analysis.
+    2. Map its exact job-dispatch / Chrome-extension localhost RPC / user-script hooks and its on-disk download-history database schema so `nh-dw-2.0` / C# `Nhdw.Desktop` can reuse its multi-site downloader and read its download history (`✓ downloaded` + `D:`/`E:` duplicate reconciliation) without rebuilding 72+ site extractors from scratch.
+    3. Compare and prototype **(A) C# `Nhdw.Desktop.exe` Mihon Library + VLM UI over a `Hitomi-Downloader` sidecar/history bridge** vs. **(B) direct UI/plugin adaptation on the test `.exe`**, keeping unlicensed upstream binaries/code cleanly separated from MIT/Apache extension bundles.
+
+> **Skills Reference for Phases 7–12 (`LIBRARIAN_AND_MULTIROOT_PLAN.md` §8):** Consult `freeforall1932-design/skills-repo` (`.claude/skills/one-skill/references/{code-craft,ui-craft,responsive-access,secure-and-harden,think-first}.md` + `scripts/contrast-check.py`), `freeforall1932-design/skills` (`skills/engineering/{codebase-design/DESIGN-IT-TWICE.md,domain-modeling,code-review}`), `freeforall1932-design/dionysus` (`UNIVERSAL_AGENT_CONTEXT_v4.md`, `ui-behaviour-contract.md`, `subprocess-engine.md` §6 stage-then-promote & verify-before-delete), and `freeforall1932-design/rea-fork` (Phase 12 `.exe` recon).
+
+---
+
 **Owner browser priority (2026-10-27):** Chromium is the primary target for new
 work, with the desktop **Load unpacked** workflow kept beginner-friendly.
 Firefox development, parity, device testing and signing are deferred unless a
@@ -589,6 +646,8 @@ This is the single place to look for *what to do next*.
 | Document | What it is for |
 |---|---|
 | **`WORKLIST.md`** (this file) | Ordered, statused list of open work. Start here. |
+| **`LIBRARIAN_AND_MULTIROOT_PLAN.md`** | 2026-12-03 architecture & roadmap: KoboldCpp Vision Librarian Chat/Task, Mihon `Sources` + slice/sample indexing, multi-drive `D:`/`E:` duplicate reconciler, C# `.exe` host, and `Hitomi-Downloader` (ON HOLD). |
+| **`INDEXER_PLAN.md`** | Design and completion record for the Mihon-style `library.html` dashboard (Phases 1–6 landed in PR #58). |
 | **`ASSET_PLAN.md`** | Repo-aware logo/background/animation planning brief, not yet implemented. |
 | **`SESSION_HANDOFF.md`** | Operating rules: current state, structural invariants, real-browser checklists, the full Do-not list. Read before touching code. |
 | **`IMPROVEMENT_BACKLOG.md`** | The improvement log: full specs + session logs for every numbered item. The keeper of completed-work history. |

@@ -47,12 +47,18 @@ describe("style budget - css/theme.css is a token file, not a redesign", functio
         }
     });
 
-    it("is linked before style.css by the panel and linked by the options page", function () {
+    it("is linked before style.css by the panel, linked by options, and linked before library.css by library.html", function () {
         const index = read("index.html");
         const themeAt = index.indexOf('href="css/theme.css"');
         const styleAt = index.indexOf('href="css/style.css"');
         assert.ok(themeAt !== -1 && styleAt !== -1 && themeAt < styleAt, "index.html must link theme.css, then style.css");
         assert.ok(read("options.html").indexOf('href="css/theme.css"') !== -1, "options.html must link theme.css");
+        const libraryHtml = read("library.html");
+        const libThemeAt = libraryHtml.indexOf('href="css/theme.css"');
+        const libCssAt = libraryHtml.indexOf('href="css/library.css"');
+        const libRowsAt = libraryHtml.indexOf('href="css/queueRows.css"');
+        assert.ok(libThemeAt !== -1 && libCssAt !== -1 && libThemeAt < libCssAt, "library.html must link theme.css before library.css");
+        assert.ok(libRowsAt !== -1 && libThemeAt < libRowsAt, "library.html must link theme.css before queueRows.css");
         assert.ok(collectRuntimeFiles(root).includes("css/theme.css"), "theme.css must ship in the runtime package");
     });
 
@@ -172,6 +178,19 @@ describe("style budget - css/theme.css is a token file, not a redesign", functio
         const allowed = new Set(["#fff", "#202a34", "#0d1117"]);
         for (const literal of literals) {
             assert.ok(allowed.has(literal), "new colour literal in style.css: " + literal + " - add a token or reuse one");
+        }
+    });
+
+    it("keeps hard-coded theme colours out of library.css and queueRows.css", function () {
+        for (const rel of ["css/library.css", "css/queueRows.css"]) {
+            const body = stripComments(read(rel)).toLowerCase();
+            assert.strictEqual(body.indexOf("#e31b53"), -1, rel + ": the accent pink must come from var(--accent) / var(--accent-ink)");
+            const darkOverrides = body.match(/#htmldark\b/g) || [];
+            assert.strictEqual(darkOverrides.length, 0, rel + " grew #htmlDark overrides; re-value a token in theme.css instead");
+            const literals = [...body.matchAll(/#[0-9a-f]{3,6}\b/g)].map((m) => m[0]);
+            for (const literal of literals) {
+                assert.strictEqual(literal, "#fff", "new colour literal in " + rel + ": " + literal + " - reuse a token from theme.css");
+            }
         }
     });
 });
