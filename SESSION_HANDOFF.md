@@ -1,6 +1,44 @@
 # Current Session Handoff — nh-dw-2.0
 
-**Latest state (2026-11-25, branch `arena/2943994c-nh-dw-2-0`, not yet a PR):**
+## Latest State (2026-12-03, Branch `arena/a2ffbc95-nh-dw-2-0`, Base `main @ 07d2976`)
+
+**Status:** Post-PR #58 (`INDEXER_PLAN.md` Phases 1–6) review fixes landed + full multi-session architecture & roadmap written to **[LIBRARIAN_AND_MULTIROOT_PLAN.md](LIBRARIAN_AND_MULTIROOT_PLAN.md)** and **[WORKLIST.md](WORKLIST.md)**.
+
+### 1. What Shipped in This Session (Verified Green Offline)
+- **Fixed two `library.html` / `src/library/library.ts` regressions (red-first via `test/library-ui.test.js`):**
+  1. `wireRail()` (`NHDW_Extension_v3.0.0/src/library/library.ts`): `"main > section[data-name]"` matched 0 elements because sections sit under `<main class="libraryShell"><div id="libraryContent">`. Fixed to `"#libraryContent > section[data-name]"` (restores rail button clicks + `library.html#queue` direct landing).
+  2. `renderResults()` (`NHDW_Extension_v3.0.0/src/library/library.ts`): `more.hidden = refs.length > shownCount` was inverted; fixed to `more.hidden = refs.length <= shownCount`.
+- **Rebuilt & Verified:** `npm run build` (updated committed `js/library.js`), `test/library-ui.test.js` appended to `package.json`, and `npm test`, `npm run test:smoke`, `npm run test:e2e`, `npm run package:chrome`, and `test/package-chrome.test.js` all exit `0`.
+
+### 2. Standing Owner Constraints & Architecture Decisions for Next Sessions
+1. **KoboldCpp Colab Backend (`freeforall1932-design/koboldcpp`, branch `arena/e3c891f5-koboldcpp`):**
+   - Uses Colab's **default model** (`"Gemma4 E4B Uncensored (General)"` + `mmproj-BF16.gguf`, `40960` ctx) out of the box, while dynamically supporting any other model selected by the owner (`GET /api/extra/version` → `vision`, `embeddings`, `jinja`, `protected`).
+   - **Zero `manifest.json` host-permission changes:** `koboldcpp.py` (`L9712-L9719`) natively sends `Access-Control-Allow-Origin: <Origin>`, so `library.html` connects to `https://*.trycloudflare.com` via standard CORS `fetch` + `stream: true` SSE without violating `test/manifest.test.js`.
+   - **Pending Colab-agent handoff items:** (a) decouple `--embeddingsmodel` (`snowflake-arctic-embed-s`) from `has_checked_box` in `colab.ipynb` Cell 3 so embeddings co-load alongside preset `Template`s; (b) note `colab.ipynb` runs the prebuilt `koboldcpp-linux-x64` release binary rather than repo `koboldcpp.py`; (c) fix `elif` readiness race + poll `127.0.0.1:5001/api/extra/version`; (d) optional `--password` Bearer token + `--jinja`.
+2. **True Multimodal Vision — NEVER OCR (`LIBRARIAN_AND_MULTIROOT_PLAN.md` §1.4 & §5.2):**
+   - **Explicit owner rule:** Use VLM **Vision** (`--mmproj`), **not OCR**. The model must perceive visual traits such as *"thumbnail is a kid in a sundress with white hair, colored on thumbnail only — not full color"*:
+     - Infer negative tag `MUST_NOT: tag:full color` + soft-boost matching source tags (`white hair`, `sundress`, etc. when present in that source's tag dictionary, never as a hard filter since sites like `nhentai` omit hair/outfit tags).
+     - Run fast local `OffscreenCanvas` HSV saturation pre-check (`cover` colored + interior sample pages `2–5` monochrome) before VLM calls.
+     - Verify via Colab VLM (`<= 448px` JPEG batches of 4, `stream: true`) and persist discovered visual traits (`vtag:white hair`, `vtag:sundress`, `vtag:color-cover-mono-pages`) into `<root>/library/visual-tags/<site>.jsonl` so future offline searches hit immediately.
+   - **Gemini-style Delegated `"Task"` Loop (`librarianTask.ts`):** TypeScript owns the `TaskBlackboard` state machine inside `library.html` (checkpointed to IndexedDB, ≤2.5k-token single-step prompts, OpenAI `tools` when `jinja: true` + `json_object` fallback).
+3. **Offline Tag-Slice Indexing & Asset Tiers (`LIBRARIAN_AND_MULTIROOT_PLAN.md` §3):**
+   - Index targeted slices (e.g. `wholesome + vanilla + english`) to a chosen drive with selectable tiers: `title` + `tags` (always), `thumbnail` (optional, default on), and `sample images` (optional, radio presets **`1-5`** [default, prefers 3–5 opening pages], **`6-10`**, **`1-10`**) stored as single per-gallery seekable `.pack` files (`<root>/samples/<site>/<shard>/<id>__<range>.pack`) to prevent USB NTFS/exFAT tiny-file lag.
+4. **Multi-Drive Storage (`D:`, `E:`, OPFS) & Reconnect Duplicate Reconciler (`LIBRARIAN_AND_MULTIROOT_PLAN.md` §4):**
+   - Unplugging `E:` must leave `D:` 100% functional with zero errors (`E:` probed via both `queryPermission` and a directory touch, marked `offline / skipped`).
+   - Reconnecting `E:` deduplicates `(site, id)` in memory immediately and diffs `<D:>/library/volume-ledger.json` vs `<E:>/library/volume-ledger.json` across archives, slices, and sample packs—warning the user and offering safe user-confirmed cleanup (`Keep on E:, delete on D:` / `Keep on D:, delete on E:`, verifying `getFile().size > 0` before any deletion).
+5. **Mihon-Style `Sources` Management (`LIBRARIAN_AND_MULTIROOT_PLAN.md` §2):**
+   - Direct Android `.apk`/`.dex` Mihon extensions cannot execute in MV3; instead, port Keiyoushi `lib-multisrc` theme engines (`Madara`, `MangaThemesia`, `WPComics`, `FoolSlide`) in TypeScript + JSON descriptors harvested via user-gesture `activeTab`, with an optional Suwayomi-Server / `.tachibk` bridge.
+6. **Standalone Windows `.exe` in C# (`gifscythe` Sandbox Playbook) & `Hitomi-Downloader` (`ON HOLD`):**
+   - **Sandbox environment truth (verified 2026-12-03, matching `freeforall1932-design/gifscythe` `csharp/README.md` & `UNIVERSAL_AGENT_CONTEXT_v4.md`):** Sandbox has `node v22.22.3`, `python3 3.11.2`, `gcc 12.2.0` (Linux), and **no `dotnet` SDK, `mingw-w64`, `wine`, or NuGet network egress**. Per `gifscythe`'s lessons (`build_qt6_local.sh` vs `csharp-spike`), avoid C/C++/Qt manual memory & 15-minute source builds; use **C# (.NET 8/9) + WebView2 (`Nhdw.Desktop`)** with automatic GC, `System.Text.Json` source-gen, `AddHostObjectToScript` mounting `library.html` directly, native `DriveInfo.GetDrives()` `D:`/`E:` hotplug, local `npm test` verification in sandbox, and `dotnet publish -r win-x64 --self-contained` on GitHub Actions `windows-latest` (workflow staged in `NHDW_Extension_v3.0.0/ci/pending-workflows/`, never `.github/workflows/**`).
+   - **`Hitomi-Downloader` (`freeforall1932-design/Hitomi-Downloader`) — `ON HOLD`:** Owner instructed to hold `Hitomi-Downloader` work until the latest release `.exe` and test `.exe` finish arriving on Google Drive. Repo recon (`main @ 5add604`) confirmed 72 Python extractors in `src/extractor/*_downloader.py`, unpublished compiled GUI/history core inside the `.exe`, and no upstream OSS license file. Ready to wire as a sidecar downloader + SQLite/history reader (or UI/plugin adaptation) once the Google Drive `.exe` builds arrive.
+
+### 3. Next Session Pickup Order
+1. Run mandatory review check on `git log -1 -p` / working tree (`npm ci && npm test` in `NHDW_Extension_v3.0.0/`).
+2. Execute the next chosen slice from `WORKLIST.md` (`Phase 7: Multi-Volume Storage & Reconciler` → `Phase 8: Sources Tab & Slice/Sample Pack Indexer` → `Phase 9: KoboldCpp Client & Chat` → `Phase 10: VLM Task Loop` → `Phase 11: C# WebView2 Desktop .exe`; keep `Phase 12: Hitomi-Downloader` **ON HOLD** until owner supplies Google Drive `.exe`s).
+
+---
+
+**Previous state (2026-11-25, branch `arena/2943994c-nh-dw-2-0`, not yet a PR):**
 commits on top of `main` (`41b1e68`), all green offline: Chrome **3.15.0**
 `npm test` **875 passing / 4 pending**, `npm run build`, smoke 7, e2e **206
 PASS**; Firefox **1.8.0** `npm test` **908 / 4**, build, smoke 7, `test:e2e`
@@ -510,6 +548,8 @@ is recoverable from git history (commit `62697a2` and earlier).
 |---|---|
 | **`WORKLIST.md`** | The live, ordered list of open work. Start here. |
 | **`SESSION_HANDOFF.md`** (this file) | Operating rules: state, invariants, checklists, Do-nots. |
+| **`LIBRARIAN_AND_MULTIROOT_PLAN.md`** | 2026-12-03 architecture & roadmap: KoboldCpp VLM Vision Chat/Task, Mihon `Sources` + slice/sample indexing, multi-drive `D:`/`E:` duplicate reconciler, C# `.exe` host (`gifscythe` playbook), and `Hitomi-Downloader` (`ON HOLD`). |
+| **`INDEXER_PLAN.md`** | Design and completion record for the Mihon-style `library.html` dashboard (Phases 1–6 landed in PR #58). |
 | **`IMPROVEMENT_BACKLOG.md`** | The improvement log: full specs + session logs for every numbered item, oldest first. The keeper of completed-work detail. |
 | **`MULTISITE_V4_PLAN.md`** | Multi-site decision record, cooldown strategies (C still pending owner go), bucket list. |
 | **`ADAPTER_WIRING_PLAN.md`** | The per-site contract matrix + adapter interface — the reference for adding site #7+. |

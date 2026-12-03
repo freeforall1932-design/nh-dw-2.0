@@ -445,7 +445,7 @@ function renderResults(): void {
     }
 
     const more = $("showMore") as HTMLButtonElement;
-    more.hidden = refs.length > shownCount;
+    more.hidden = refs.length <= shownCount;
     more.textContent = "Show " + Math.min(WINDOW_STEP, Math.max(0, refs.length - shownCount)) + " more";
     renderSelectionBar();
 }
@@ -1137,7 +1137,7 @@ function wireRail(): void {
             button.classList.toggle("active", target === name);
             button.setAttribute("aria-current", target === name ? "page" : "false");
         }
-        for (const section of Array.from(document.querySelectorAll<HTMLElement>("main > section[data-name]"))) {
+        for (const section of Array.from(document.querySelectorAll<HTMLElement>("#libraryContent > section[data-name]"))) {
             section.hidden = section.dataset.name !== name;
         }
         if (name === "bookmarks") renderBookmarkGrid();
