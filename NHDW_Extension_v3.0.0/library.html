@@ -140,6 +140,8 @@
         <button id="backupExport" type="button" class="secondary">Export backup</button>
         <input id="backupImportFile" type="file" accept=".json,application/json" style="display:none">
         <button id="backupImport" type="button" class="secondary">Import backup</button>
+        <input id="hitomiHistoryImportFile" type="file" accept=".json,.jsonl,application/json" style="display:none">
+        <button id="hitomiHistoryImport" type="button" class="secondary">Import Hitomi history</button>
       </div>
       <p id="backupStatus" class="hint" role="status" aria-live="polite"></p>
       <p class="hint">One JSON file carries the bookmark queue, the download history, the watches, the visited log and the dead marks. Import MERGES, never replaces: rows already here keep their status and file name, and this machine's records win. The panel's backup buttons moved here in the slim-down (INDEXER_PLAN.md §4).</p>

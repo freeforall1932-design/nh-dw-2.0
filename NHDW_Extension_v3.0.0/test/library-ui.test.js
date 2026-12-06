@@ -361,4 +361,54 @@ describe("library.html UI wiring (rail navigation + Browse #showMore)", () => {
         assert.ok(fetchedUrls[0].includes("tag_id=2") && fetchedUrls[0].includes("sort=date"));
         assert.ok(!doc.getElementById("watchStatus").textContent.includes("no fetch implementation"));
     });
+
+    it("imports completed Hitomi-Downloader JSONL history via Settings -> Import Hitomi history", async () => {
+        const dom = await bootLibrary({
+            localStore: {
+                downloadHistory: {
+                    "nhentai:100": { filename: "ExistingLocal.cbz", when: 1700000000000 }
+                }
+            }
+        });
+        const doc = dom.window.document;
+        const input = doc.getElementById("hitomiHistoryImportFile");
+        assert.ok(input, "expected #hitomiHistoryImportFile in Settings -> Backups");
+
+        const payload = [
+            JSON.stringify({
+                type: "nhentai",
+                url: "https://nhentai.net/g/100/",
+                dir: "E:\\Hitomi\\OverwrittenShouldNotHappen.cbz",
+                complete: true,
+                timestamp: 1700005000
+            }),
+            JSON.stringify({
+                type: "hitomi",
+                url: "https://hitomi.la/galleries/2543210.html",
+                dir: "E:\\Hitomi\\ImportedFromHitomi.cbz",
+                complete: true,
+                timestamp: 1700006000
+            }),
+            JSON.stringify({
+                type: "hitomi",
+                url: "https://hitomi.la/galleries/9999999.html",
+                complete: false,
+                status: "incomplete"
+            })
+        ].join("\n");
+
+        Object.defineProperty(input, "files", {
+            configurable: true,
+            value: [{ async text() { return payload; } }]
+        });
+        input.dispatchEvent(new dom.window.Event("change"));
+        await flushAsync(16);
+
+        const msg = dom.sentMessages.find((m) => m.action === "historyImport");
+        assert.ok(msg, "expected historyImport message to extension worker");
+        assert.strictEqual(msg.history["nhentai:100"].filename, "ExistingLocal.cbz", "local record must win");
+        assert.strictEqual(msg.history["hitomi:2543210"].filename, "ImportedFromHitomi.cbz");
+        assert.strictEqual(msg.history["hitomi:9999999"], undefined, "incomplete task must not be imported");
+        assert.ok(doc.getElementById("backupStatus").textContent.includes("added 1 completed gallery record"));
+    });
 });

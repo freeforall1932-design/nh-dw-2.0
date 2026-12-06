@@ -78,7 +78,7 @@ import { readListSettings } from "../utils/listSettings";
 import { getActiveNhentaiTabId } from "../preview/activeTabGallery";
 import { groupIdsBySite, QueueStartDeps, startQueueDownload } from "./queueStart";
 import { BookmarkRowDeps, buildBookmarkRow, statusLabel } from "./queueRows";
-import { BackupDeps, exportBackupFile, importBackupFile } from "./backupIO";
+import { BackupDeps, exportBackupFile, importBackupFile, importHitomiHistoryFile } from "./backupIO";
 import { mergeHistoryRows, MergedHistoryRow } from "./historyMerge";
 import {
     cacheStats,
@@ -2421,6 +2421,14 @@ function wireBackups(): void {
             renderWatchBar();
             renderWatchSettings();
             await refreshDeadMarksStatus();
+            await refreshQueueHistoryMarks();
+        });
+    });
+    $("hitomiHistoryImport").addEventListener("click", () => {
+        ($("hitomiHistoryImportFile") as HTMLInputElement).click();
+    });
+    $("hitomiHistoryImportFile").addEventListener("change", (event) => {
+        void importHitomiHistoryFile(backupDeps, event.currentTarget as HTMLInputElement).then(async () => {
             await refreshQueueHistoryMarks();
         });
     });

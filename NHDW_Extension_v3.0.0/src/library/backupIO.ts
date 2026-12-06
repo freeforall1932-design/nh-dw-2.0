@@ -18,6 +18,11 @@ import {
     parseTransferPayload,
     serializeTransfer
 } from "../utils/queueTransfer";
+import {
+    hitomiTasksToHistory,
+    mergeHitomiHistory,
+    parseHitomiHistoryExport
+} from "./hitomiBridge";
 
 export interface BackupDeps {
     send(message: any): Promise<any>;
@@ -134,4 +139,46 @@ export async function importBackupFile(deps: BackupDeps, input: HTMLInputElement
     deps.notice("Import done: added " + addedBookmarks + " bookmark" + (addedBookmarks === 1 ? "" : "s") +
         " and " + addedHistory + " history record" + (addedHistory === 1 ? "" : "s") +
         libraryNotice + ". Rows already here were kept unchanged.");
+}
+
+export async function importHitomiHistoryFile(deps: BackupDeps, input: HTMLInputElement): Promise<void> {
+    const file = input.files && input.files[0] ? input.files[0] : null;
+    input.value = "";
+    if (file === null) {
+        return;
+    }
+    let text = "";
+    try {
+        text = await file.text();
+    } catch (_) {
+        deps.notice("Could not read that Hitomi history file.", true);
+        return;
+    }
+    const parsed = parseHitomiHistoryExport(text);
+    if (parsed.records.length === 0) {
+        deps.notice("Import failed: no Hitomi task rows found in that file.", true);
+        return;
+    }
+    const incomingHistory = hitomiTasksToHistory(parsed.records);
+    const completedCount = Object.keys(incomingHistory).length;
+    if (completedCount === 0) {
+        deps.notice("No completed gallery tasks found in that Hitomi export (incomplete/failed tasks are skipped).", true);
+        return;
+    }
+    let localHistory: any = {};
+    try {
+        localHistory = await readHistory();
+    } catch (_) { /* unreadable local history merges as empty */ }
+    const { merged, addedCount } = mergeHitomiHistory(localHistory, incomingHistory);
+    if (addedCount > 0) {
+        const reply = await deps.send({ action: "historyImport", history: merged });
+        if (reply === null) {
+            deps.notice("The extension worker did not answer. Hitomi history was not saved.", true);
+            return;
+        }
+    }
+    deps.notice(
+        "Hitomi import done: added " + addedCount + " completed gallery record" +
+        (addedCount === 1 ? "" : "s") + " (" + completedCount + " completed in file). Existing local records were kept."
+    );
 }
