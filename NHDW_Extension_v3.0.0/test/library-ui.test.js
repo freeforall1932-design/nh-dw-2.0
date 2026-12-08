@@ -6,6 +6,7 @@
 //      on click.
 
 const assert = require("assert");
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
@@ -18,6 +19,7 @@ function makeOpfsStub(filesByDir = {}) {
     function makeDir(name) {
         const map = new Map(Object.entries(filesByDir[name] || {}));
         return {
+            _map: map,
             async *keys() {
                 for (const key of map.keys()) yield key;
             },
@@ -50,6 +52,7 @@ function makeOpfsStub(filesByDir = {}) {
     }
     const dirs = new Map();
     return {
+        _dirs: dirs,
         async getDirectory() {
             return {
                 async getDirectoryHandle(name, opts) {
@@ -93,9 +96,18 @@ async function bootLibrary({ hash = "", libraryFiles = {}, localStore = {}, onMe
         win.fetch = fetchImpl;
     }
 
+    if (crypto.webcrypto) {
+        Object.defineProperty(win, "crypto", {
+            configurable: true,
+            value: crypto.webcrypto
+        });
+    }
+    win.TextEncoder = TextEncoder;
+
+    const opfs = makeOpfsStub({ library: libraryFiles });
     Object.defineProperty(win.navigator, "storage", {
         configurable: true,
-        value: makeOpfsStub({ library: libraryFiles })
+        value: opfs
     });
 
     const store = Object.assign({}, localStore);
@@ -158,6 +170,7 @@ async function bootLibrary({ hash = "", libraryFiles = {}, localStore = {}, onMe
     await flushAsync();
     dom.sentMessages = sentMessages;
     dom.pageErrors = pageErrors;
+    dom.opfs = opfs;
     return dom;
 }
 
@@ -410,5 +423,46 @@ describe("library.html UI wiring (rail navigation + Browse #showMore)", () => {
         assert.strictEqual(msg.history["hitomi:2543210"].filename, "ImportedFromHitomi.cbz");
         assert.strictEqual(msg.history["hitomi:9999999"], undefined, "incomplete task must not be imported");
         assert.ok(doc.getElementById("backupStatus").textContent.includes("added 1 completed gallery record"));
+    });
+
+    it("exports <site>.full.jsonl via Settings -> Export librarian .full.jsonl and ignores .full.jsonl on reload", async () => {
+        const compactJsonl = buildLargeIndexJsonl(3);
+        const dom = await bootLibrary({
+            libraryFiles: { "nhentai.jsonl": compactJsonl }
+        });
+        const doc = dom.window.document;
+        const btn = doc.getElementById("exportFullCatalog");
+        assert.ok(btn, "expected #exportFullCatalog button in Settings");
+        btn.click();
+        for (let i = 0; i < 100 && btn.disabled; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        await flushAsync(8);
+
+        const libMap = dom.opfs._dirs.get("library")._map;
+        assert.strictEqual(libMap.get("nhentai.jsonl"), compactJsonl, "compact <site>.jsonl must stay untouched");
+        assert.strictEqual(libMap.has("nhentai.full.jsonl.tmp"), false, ".tmp staging file must be cleaned up");
+        const fullText = libMap.get("nhentai.full.jsonl");
+        assert.ok(fullText, "expected nhentai.full.jsonl to be written");
+        const lines = fullText.trim().split("\n");
+        assert.strictEqual(lines.length, 4);
+        assert.deepStrictEqual(JSON.parse(lines[0]), {
+            _meta: { schema: 1, kind: "full", site: "nhentai", count: 3 }
+        });
+        const firstEntry = JSON.parse(lines[1]);
+        assert.strictEqual(firstEntry.key, "nhentai:100001");
+        assert.ok(typeof firstEntry.thumb_path === "string" && firstEntry.thumb_path.startsWith("thumbs/"));
+        assert.ok(doc.getElementById("importStatus").textContent.includes("nhentai.full.jsonl (3 titles)"));
+
+        // Boot a fresh instance with BOTH nhentai.jsonl and nhentai.full.jsonl present:
+        // loadAllIndexes() must ignore nhentai.full.jsonl and report zero parse errors.
+        const domReloaded = await bootLibrary({
+            libraryFiles: {
+                "nhentai.jsonl": compactJsonl,
+                "nhentai.full.jsonl": fullText
+            }
+        });
+        assert.strictEqual(domReloaded.window.document.getElementById("importStatus").textContent, "");
+        assert.strictEqual(domReloaded.window.document.querySelectorAll("#results .card").length, 3);
     });
 });

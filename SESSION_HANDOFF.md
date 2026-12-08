@@ -2,7 +2,7 @@
 
 ## Latest State (2026-12-03, Branch `arena/0c808536-nh-dw-2-0`, Base `main @ 4aadb849`)
 
-**Status:** PR #59 merged (`main @ 4aadb849`) + **Phase 12a (`Hitomi-Downloader` research, Architecture A decision, `src/library/hitomiBridge.ts`, and `Settings -> Import Hitomi history`) completed and verified green (`1,039` tests passing)** + **`freeforall1932-design/koboldcpp` (`concedo @ 91c5c0e8`) audited & cross-repo shaping brief prepared**.
+**Status:** PR #59 merged (`main @ 4aadb849`) + **Phase 12a (`Hitomi-Downloader` research & `hitomiBridge.ts` + `Import Hitomi history`)** + **Librarian Companion Full-Metadata Export (`<root>/library/<site>.full.jsonl` via `fullCatalogExport.ts`, `Settings -> Export librarian .full.jsonl`, and `tools/indexer/export-full.js`) completed and verified green (`1,045` tests passing)**.
 
 ### 1. What Shipped on `arena/0c808536-nh-dw-2-0` (Post-PR #59)
 - **Phase 12a — Unheld & Executed `Hitomi-Downloader` Research + Adapter Seam (`LIBRARIAN_AND_MULTIROOT_PLAN.md` §7.3):**
@@ -10,9 +10,9 @@
   - Verified that the `2026-11-15` **Test** build (CPython 3.12 + PySide6, `89` `extractor.*` modules) adds a headless CLI (`hitomi_cli.main` → `cli_session.Session.run_task` → `hitomi_downloader.download_hitomi`) and an expanded HTTP/event server (`hitomi_server.{api,events,webkeys}` + `hitomi_server/static/docs.html`) plus `curl_cffi` and `comic_info`.
   - Chose **Architecture A** (C# `Nhdw.Desktop.exe` WebView2 UI + `Hitomi-Downloader` Test-build sidecar via loopback `hitomi_server.api` / `hitomi_cli` `ArgumentList` + `.hds` JSONL history hook).
   - Shipped `NHDW_Extension_v3.0.0/src/library/hitomiBridge.ts` (`test/hitomi-bridge.test.js`) and wired **`Settings -> Backups -> Import Hitomi history`** into `library.html`, `src/library/backupIO.ts`, and `src/library/library.ts` (`test/library-ui.test.js`).
-- **Audited `freeforall1932-design/koboldcpp` (`concedo @ 91c5c0e8`):**
-  - Verified `LostRuins:concedo` manual sync (`91c5c0e8`) kept all 4 `colab.ipynb` hooks (`Library Vision 8B (Library)` ×2, `KCPP_ENDPOINT_JSON`, 6 cells) intact alongside default `"Gemma4 E4B Uncensored (General)"`.
-  - Identified and documented the cross-repo alignment boundary: **do not** build a second MV3 extension inside `koboldcpp/library-app/`; shape `koboldcpp` strictly as the Colab VLM/Embeddings server + headless `librarian.py` batch companion writing `nh-dw-2.0`-compatible `<root>/library/visual-tags/<site>.jsonl` sidecars keyed by `<site>:<id>`.
+- **Shipped Companion Full-Metadata Export (`<root>/library/<site>.full.jsonl`) & Synced with `koboldcpp` (`arena/8ce23fba-koboldcpp`):**
+  - Built `NHDW_Extension_v3.0.0/src/library/fullCatalogExport.ts` + `src/library/libraryStore.ts` (`saveFullCatalogFile` stage-then-promote `.tmp` → final; `loadAllIndexes` skips `*.full.jsonl`), live UI trigger **`Settings -> Index import -> Export librarian .full.jsonl`** (`library.html`, `src/library/library.ts` + auto-refresh on index import / watch refresh), and Node CLI **`tools/indexer/export-full.js`** (`--library-dir <root>` / `--in <site.jsonl[.gz]> [--cards <job.cards.jsonl>]`, plus `crawl.js --finish --full` & `hitomi-crawl.js --full`).
+  - Verified against `koboldcpp`'s `library-app/NHDW_HANDOFF.md` and `librarian.py` (`key === "<site>:<id>"`, `thumb_path === "thumbs/<sha256(cover_url)>"`, exact `_meta: { schema: 1, kind: "full", site, count }`).
 
 ### 1b. Previously Shipped in PR #59 (`main @ 4aadb849`, Verified Green Offline)
 - **Fixed 8 `library.html` / `src/library/*` bugs + extended CSS budget gate (red-first via `test/library-ui.test.js` & `test/theme-budget.test.js`):**

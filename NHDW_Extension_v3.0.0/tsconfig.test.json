@@ -34,6 +34,7 @@
         "src/library/crossLink.ts",
         "src/library/deltaMerge.ts",
         "src/library/hitomiBridge.ts",
+        "src/library/fullCatalogExport.ts",
         "src/utils/siteKeys.ts",
         "src/utils/tailspaceIds.ts",
         "src/utils/visitedLog.ts",

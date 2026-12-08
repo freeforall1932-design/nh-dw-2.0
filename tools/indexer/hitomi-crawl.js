@@ -38,6 +38,10 @@ const zlib = require('zlib');
 const {
     cardToRow, recountTags, serializeIndexText, TAG_TYPE_TO_NS,
 } = require('./mapCards.js');
+const {
+    buildFullCatalogTextFromCompact,
+    writeStageThenPromote,
+} = require('./export-full.js');
 
 const HITOMI_GALLERY_URL = (id) => 'https://ltn.gold-usergeneratedcontent.net/galleries/' + encodeURIComponent(String(id)) + '.js';
 
@@ -198,11 +202,17 @@ function readIds(input) {
     return ids;
 }
 
-function writeOutput(outPath, text) {
+function writeOutput(outPath, text, emitFull) {
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
     if (/\.gz$/i.test(outPath)) {
         fs.writeFileSync(outPath, zlib.gzipSync(Buffer.from(text, 'utf8')));
     } else {
         fs.writeFileSync(outPath, text, 'utf8');
+    }
+    if (emitFull) {
+        const fullBuilt = buildFullCatalogTextFromCompact(text);
+        const fullOut = path.join(path.dirname(outPath), fullBuilt.site + '.full.jsonl');
+        writeStageThenPromote(fullOut, fullBuilt.text, /\.gz$/i.test(outPath));
     }
 }
 
@@ -247,6 +257,7 @@ function main() {
     const outIndex = args.indexOf('--out');
     const idsIndex = args.indexOf('--ids');
     const offlineIndex = args.indexOf('--offline');
+    const emitFull = args.indexOf('--full') !== -1;
     if (outIndex === -1 || args[outIndex + 1] === undefined) fail('usage: --ids <file> (--out <file>) | --offline <dir> --out <file>');
     const outPath = args[outIndex + 1];
     let stats = { skippedCards: 0, mappedCards: 0, notFound: 0, duplicateCards: 0, droppedTagIds: new Set() };
@@ -299,14 +310,14 @@ function main() {
                 if (parsed === undefined) throw new Error('skipped: ' + id);
                 return parsed;
             }, 'hitomi', stats);
-            writeOutput(outPath, text);
+            writeOutput(outPath, text, emitFull);
             console.log('\nwrote ' + outPath + ' (mapped ' + stats.mappedCards + ', skipped ' + stats.skippedCards + ', not-found ' + stats.notFound + ')');
         }).catch((error) => fail(error && error.stack ? error.stack : String(error)));
         return;
     } else {
         fail('usage: --ids <file> (--out <file>) | --offline <dir> --out <file>');
     }
-    writeOutput(outPath, text);
+    writeOutput(outPath, text, emitFull);
     console.log('wrote ' + outPath + ' (mapped ' + stats.mappedCards + ', skipped ' + stats.skippedCards + ', not-found ' + stats.notFound + ')');
 }
 

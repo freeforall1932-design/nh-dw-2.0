@@ -103,7 +103,10 @@
       <label>Index file <input id="indexFile" type="file" accept=".jsonl,.gz,.json"></label>
       <p id="importStatus" class="hint" role="status" aria-live="polite"></p>
       <div id="sourceList"></div>
-      <div class="buttons"><button id="loadSample" type="button" class="secondary">Show bundled sample data</button></div>
+      <div class="buttons">
+        <button id="loadSample" type="button" class="secondary">Show bundled sample data</button>
+        <button id="exportFullCatalog" type="button" class="secondary">Export librarian .full.jsonl</button>
+      </div>
       <h2>Data root</h2>
       <p id="dataRootStatus" class="hint">Checking…</p>
       <div class="buttons">

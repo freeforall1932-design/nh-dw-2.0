@@ -13,6 +13,7 @@
 // Every failure is a named Error the UI can print in words, per house style.
 
 import { DATA_ROOT_LIBRARY_DIR, resolveRootDir } from "./dataRoot";
+import { fullCatalogFileNameForSite, isFullCatalogFileName } from "./fullCatalogExport";
 
 const LIBRARY_DIR = "library";
 
@@ -63,7 +64,7 @@ export async function loadAllIndexes(): Promise<{ site: string; text: string }[]
     }
     names.sort();
     for (const name of names) {
-        if (!name.endsWith(".jsonl")) continue;
+        if (!name.endsWith(".jsonl") || isFullCatalogFileName(name)) continue;
         try {
             const handle = await dir.getFileHandle(name);
             const file = await handle.getFile();
@@ -76,15 +77,66 @@ export async function loadAllIndexes(): Promise<{ site: string; text: string }[]
     return out;
 }
 
-/** Remove one source's index file. Returns whether a file was removed. */
-export async function deleteIndexFile(site: string): Promise<boolean> {
+/**
+ * Persist <root>/library/<site>.full.jsonl via stage-then-promote:
+ * writes <site>.full.jsonl.tmp first, then atomically moves -> <site>.full.jsonl
+ * when FileSystemFileHandle.move() is available, or promotes through a
+ * swap-backed createWritable() and deletes the .tmp staging file.
+ */
+export async function saveFullCatalogFile(site: string, text: string): Promise<string> {
+    const dir = await libraryDirectory();
+    const targetName = fullCatalogFileNameForSite(site);
+    const tmpName = targetName + ".tmp";
+    const tmpHandle = await dir.getFileHandle(tmpName, { create: true });
+    const tmpWritable = await (tmpHandle as any).createWritable();
+    try {
+        await tmpWritable.write(text);
+    } finally {
+        await tmpWritable.close();
+    }
+
+    if (typeof (tmpHandle as any).move === "function") {
+        await (tmpHandle as any).move(targetName);
+        return targetName;
+    }
+
+    const finalHandle = await dir.getFileHandle(targetName, { create: true });
+    const finalWritable = await (finalHandle as any).createWritable();
+    try {
+        await finalWritable.write(text);
+    } finally {
+        await finalWritable.close();
+    }
+    try {
+        await dir.removeEntry(tmpName);
+    } catch (_) { /* best-effort cleanup */ }
+    return targetName;
+}
+
+/** True when <root>/library/<site>.full.jsonl already exists (for auto-refresh on index updates). */
+export async function hasFullCatalogFile(site: string): Promise<boolean> {
     const dir = await libraryDirectory();
     try {
-        await dir.removeEntry(fileNameForSite(site));
+        await dir.getFileHandle(fullCatalogFileNameForSite(site));
         return true;
     } catch (_) {
         return false;
     }
+}
+
+/** Remove one source's index file (and any companion .full.jsonl). Returns whether a file was removed. */
+export async function deleteIndexFile(site: string): Promise<boolean> {
+    const dir = await libraryDirectory();
+    let removed = false;
+    try {
+        await dir.removeEntry(fileNameForSite(site));
+        removed = true;
+    } catch (_) {
+        removed = false;
+    }
+    try { await dir.removeEntry(fullCatalogFileNameForSite(site)); } catch (_) { /* optional companion */ }
+    try { await dir.removeEntry(fullCatalogFileNameForSite(site) + ".tmp"); } catch (_) { /* optional staging */ }
+    return removed;
 }
 
 /** Bytes used by the library directory (for the Settings readout). Best-effort. */

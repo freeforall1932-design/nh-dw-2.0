@@ -94,3 +94,28 @@ like any index file — Library → Settings → Index file — and it **merges 
 the stored index of the same site** (insert-or-replace by id, base rows keep
 their place, counts recomputed, unused tags dropped). A delta without a
 stored base refuses with the reason; the merged result is a full file.
+
+## Companion full-metadata export (`<root>/library/<site>.full.jsonl`)
+
+`koboldcpp/library-app/librarian.py` reads `<site>.full.jsonl` for hybrid
+search (exact `authors` / `genres` / `status` filters + `/v1/embeddings` text
+vectors over `title` + `tags` + `description` + local VLM `thumb_path`).
+Existing `<site>.jsonl` files are never altered; writes use stage-then-promote
+(`*.tmp` → atomic rename).
+
+```bash
+# Convert every <site>.jsonl inside an nh-dw data root in place:
+node tools/indexer/export-full.js --library-dir /path/to/data-root
+
+# Convert one file (optionally enriching category/description from raw cards):
+node tools/indexer/export-full.js --in indexes/nhentai.jsonl.gz --cards indexes/nhentai-all.cards.jsonl --out indexes/nhentai.full.jsonl
+
+# Or emit directly alongside --finish / hitomi-crawl:
+node tools/indexer/crawl.js --finish --job nhentai-all --full --gz
+node tools/indexer/hitomi-crawl.js --ids ids.txt --out indexes/hitomi.jsonl --full
+```
+
+In the extension UI, **Library → Settings → Index import → Export librarian `.full.jsonl`**
+writes `<site>.full.jsonl` into `<root>/library/` (and automatically refreshes
+it on subsequent index imports / watch refreshes).
+

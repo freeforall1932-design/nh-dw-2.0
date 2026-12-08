@@ -34,6 +34,7 @@ const {
     numPagesOf,
 } = require('./nhentaiApi');
 const { mapCardsFile } = require('./mapCards');
+const { buildFullCatalogTextFromCompact, readCardsEnrichments } = require('./export-full');
 
 const DEFAULT_OUT_DIR = path.join(__dirname, 'indexes');
 const TAG_TYPES = ['tag', 'artist', 'group', 'character', 'parody', 'language']; // `category` has no §2 namespace
@@ -58,6 +59,7 @@ Options:
   --sort <sort>              tagged walks: date (default) | popular | popular-today |
                              popular-week | popular-month — watches must keep date
   --finish                   build indexes/<site>.jsonl from a finished walk
+  --full                     with --finish, also emit <site>.full.jsonl for librarian.py
   --site <slug>              index site slug for --finish (default nhentai)
   --gz                       also write a gzip copy next to the index file
 
@@ -85,6 +87,7 @@ function parseArgs(argv) {
             case 'all':
             case 'tags':
             case 'finish':
+            case 'full':
             case 'no-verify':
             case 'gz':
                 args[name] = true;
@@ -150,6 +153,7 @@ function makeFsIo(outDir, fsImpl) {
         statePath: (job) => path.join(outDir, job + '.state.json'),
         tagsPath: () => path.join(outDir, 'nhentai-tags.json'),
         indexPath: (site, gz) => path.join(outDir, site + '.jsonl' + (gz ? '.gz' : '')),
+        fullIndexPath: (site, gz) => path.join(outDir, site + '.full.jsonl' + (gz ? '.gz' : '')),
         appendCards(job, cards) {
             const body = cards.map((card) => JSON.stringify(card)).join('\n') + '\n';
             fsx.appendFileSync(this.cardsPath(job), body);
@@ -188,6 +192,19 @@ function makeFsIo(outDir, fsImpl) {
             const target = this.indexPath(site, false);
             fsx.writeFileSync(target, text);
             if (gz) fsx.writeFileSync(this.indexPath(site, true), zlib.gzipSync(Buffer.from(text, 'utf8')));
+            return target;
+        },
+        writeFullIndex(site, text, gz) {
+            const target = this.fullIndexPath(site, false);
+            const tmp = target + '.tmp';
+            fsx.writeFileSync(tmp, text);
+            fsx.renameSync(tmp, target);
+            if (gz) {
+                const gzTarget = this.fullIndexPath(site, true);
+                const gzTmp = gzTarget + '.tmp';
+                fsx.writeFileSync(gzTmp, zlib.gzipSync(Buffer.from(text, 'utf8')));
+                fsx.renameSync(gzTmp, gzTarget);
+            }
             return target;
         },
     };
@@ -290,7 +307,7 @@ async function walkJob({ client, io, job, params, perPage, maxPages, log }) {
 
 // ------------------------------------------------------------------ finish
 
-function finishJob({ io, job, site, gz, log }) {
+function finishJob({ io, job, site, gz, full, log }) {
     const say = log || console.log;
     const cardsText = io.readCards(job);
     if (cardsText === null) {
@@ -300,10 +317,18 @@ function finishJob({ io, job, site, gz, log }) {
     if (!tagsDump) {
         say('no tag dictionary at ' + io.tagsPath() + ' — run --tags first, or cards with bare tag_ids will lose those tags.');
     }
-    const mapped = mapCardsFile(cardsText, tagsDump || [], site || 'nhentai');
-    const target = io.writeIndex(site || 'nhentai', mapped.text, !!gz);
+    const siteSlug = site || 'nhentai';
+    const mapped = mapCardsFile(cardsText, tagsDump || [], siteSlug);
+    const target = io.writeIndex(siteSlug, mapped.text, !!gz);
     say('wrote ' + target + ' (' + Buffer.byteLength(mapped.text, 'utf8') + ' bytes' +
         (gz ? ', gzip copy beside it' : '') + ')');
+    if (full && typeof io.writeFullIndex === 'function') {
+        const enrichments = readCardsEnrichments(cardsText, siteSlug);
+        const fullBuilt = buildFullCatalogTextFromCompact(mapped.text, enrichments);
+        const fullTarget = io.writeFullIndex(siteSlug, fullBuilt.text, !!gz);
+        say('wrote ' + fullTarget + ' (' + fullBuilt.count + ' full metadata entries)');
+        mapped.fullText = fullBuilt.text;
+    }
     say('mapped ' + mapped.stats.mappedRows + ' titles, ' + mapped.stats.tagCount + ' tags' +
         (mapped.stats.duplicateCards ? '; ' + mapped.stats.duplicateCards + ' duplicate card(s) dropped' : '') +
         (mapped.stats.skippedCards ? '; ' + mapped.stats.skippedCards + ' unusable card(s) skipped' : ''));
@@ -358,7 +383,7 @@ async function main(argv) {
 
     if (args.finish) {
         const job = jobNameFor(args);
-        finishJob({ io, job, site: args.site, gz: args.gz, log });
+        finishJob({ io, job, site: args.site, gz: args.gz, full: args.full, log });
         return 0;
     }
 
