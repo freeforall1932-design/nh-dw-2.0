@@ -20,6 +20,7 @@ import { composeGalleryKey, normalizeSite } from "../utils/siteKeys";
 
 export const FULL_CATALOG_SCHEMA = 1;
 export const FULL_CATALOG_KIND = "full";
+export const VECS_CATALOG_KIND = "vecs";
 
 export type CatalogWorkStatus = "ongoing" | "completed" | "unknown";
 
@@ -111,8 +112,34 @@ export function fullCatalogFileNameForSite(site: string): string {
     return siteFileSlug(site) + ".full.jsonl";
 }
 
+export function vecsCatalogFileNameForSite(site: string): string {
+    return siteFileSlug(site) + ".vecs.jsonl";
+}
+
 export function isFullCatalogFileName(fileName: string): boolean {
     return /\.full\.jsonl$/i.test(String(fileName || ""));
+}
+
+export function isVecsCatalogFileName(fileName: string): boolean {
+    return /\.vecs\.jsonl$/i.test(String(fileName || ""));
+}
+
+export function isLibrarianCompanionFileName(fileName: string): boolean {
+    return isFullCatalogFileName(fileName) || isVecsCatalogFileName(fileName);
+}
+
+/**
+ * True only for primary compact <site>.jsonl catalog files inside <root>/library/:
+ *  - <site>.jsonl      -> true  (parsed by library.html / export-full.js)
+ *  - <site>.full.jsonl -> false (skipped; exported companion for librarian.py)
+ *  - <site>.vecs.jsonl -> false (skipped; librarian.py text-vector cache)
+ *  - *.tmp             -> false (skipped; stage-then-promote temp files)
+ */
+export function isCatalogIndexFileName(fileName: string): boolean {
+    const name = String(fileName || "");
+    if (!name || /\.tmp$/i.test(name) || !/\.jsonl$/i.test(name)) return false;
+    if (isLibrarianCompanionFileName(name)) return false;
+    return true;
 }
 
 function pushDeduped(list: string[], seen: Set<string>, raw: string | null | undefined): void {

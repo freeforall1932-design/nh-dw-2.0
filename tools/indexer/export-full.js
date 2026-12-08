@@ -345,6 +345,13 @@ function exportIndexFileToFull({ inPath, cardsPath, outPath, gz }) {
     return { site: built.site, count: built.count, outPath: target };
 }
 
+function isCatalogIndexFileName(fileName) {
+    const name = String(fileName || '');
+    if (!name || /\.tmp$/i.test(name) || !/\.jsonl$/i.test(name)) return false;
+    if (/\.full\.jsonl$/i.test(name) || /\.vecs\.jsonl$/i.test(name)) return false;
+    return true;
+}
+
 function exportLibraryDirFullCatalogs({ rootDir, siteFilter, gz }) {
     const resolved = path.resolve(rootDir);
     const libDir = fs.existsSync(path.join(resolved, 'library')) && fs.statSync(path.join(resolved, 'library')).isDirectory()
@@ -356,7 +363,7 @@ function exportLibraryDirFullCatalogs({ rootDir, siteFilter, gz }) {
     const exported = [];
     const names = fs.readdirSync(libDir).sort();
     for (const name of names) {
-        if (!name.endsWith('.jsonl') || /\.full\.jsonl$/i.test(name)) continue;
+        if (!isCatalogIndexFileName(name)) continue;
         const inPath = path.join(libDir, name);
         let peek;
         try {
@@ -439,6 +446,7 @@ module.exports = {
     FULL_CATALOG_SCHEMA,
     FULL_CATALOG_KIND,
     GENRE_TAG_SET,
+    isCatalogIndexFileName,
     sourceUrlForSite,
     readCardsEnrichments,
     buildFullCatalogTextFromCompact,

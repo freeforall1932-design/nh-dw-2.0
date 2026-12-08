@@ -454,15 +454,40 @@ describe("library.html UI wiring (rail navigation + Browse #showMore)", () => {
         assert.ok(typeof firstEntry.thumb_path === "string" && firstEntry.thumb_path.startsWith("thumbs/"));
         assert.ok(doc.getElementById("importStatus").textContent.includes("nhentai.full.jsonl (3 titles)"));
 
-        // Boot a fresh instance with BOTH nhentai.jsonl and nhentai.full.jsonl present:
-        // loadAllIndexes() must ignore nhentai.full.jsonl and report zero parse errors.
+        // Boot a fresh instance with nhentai.jsonl, nhentai.full.jsonl, nhentai.vecs.jsonl,
+        // and *.tmp files present: loadAllIndexes() must parse ONLY nhentai.jsonl, skip all
+        // companions + .tmp files with zero parse errors, and Remove must clean them up.
+        const vecsText = [
+            JSON.stringify({ _meta: { schema: 1, kind: "vecs", dim: 4, blob: "v1" } }),
+            JSON.stringify({ key: "nhentai:100001", vec: [0.5, 0.5, 0.5, 0.5] }),
+        ].join("\n") + "\n";
         const domReloaded = await bootLibrary({
             libraryFiles: {
                 "nhentai.jsonl": compactJsonl,
-                "nhentai.full.jsonl": fullText
+                "nhentai.full.jsonl": fullText,
+                "nhentai.vecs.jsonl": vecsText,
+                "nhentai.full.jsonl.tmp": "stale-full-tmp",
+                "nhentai.vecs.jsonl.tmp": "stale-vecs-tmp",
+                "nhentai.jsonl.tmp": "stale-index-tmp",
             }
         });
-        assert.strictEqual(domReloaded.window.document.getElementById("importStatus").textContent, "");
-        assert.strictEqual(domReloaded.window.document.querySelectorAll("#results .card").length, 3);
+        const reloadedDoc = domReloaded.window.document;
+        assert.strictEqual(reloadedDoc.getElementById("importStatus").textContent, "");
+        assert.strictEqual(reloadedDoc.querySelectorAll("#results .card").length, 3);
+
+        const removeBtn = reloadedDoc.querySelector("#sourceList .sourceLine button");
+        assert.ok(removeBtn, "expected Remove button in #sourceList");
+        removeBtn.click();
+        for (let i = 0; i < 50 && domReloaded.opfs._dirs.get("library")._map.has("nhentai.jsonl"); i++) {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        await flushAsync(8);
+        const reloadedLibMap = domReloaded.opfs._dirs.get("library")._map;
+        assert.strictEqual(reloadedLibMap.has("nhentai.jsonl"), false, "expected primary <site>.jsonl removed");
+        assert.strictEqual(reloadedLibMap.has("nhentai.full.jsonl"), false, "expected companion <site>.full.jsonl removed");
+        assert.strictEqual(reloadedLibMap.has("nhentai.vecs.jsonl"), false, "expected companion <site>.vecs.jsonl removed");
+        assert.strictEqual(reloadedLibMap.has("nhentai.full.jsonl.tmp"), false, "expected .full.jsonl.tmp removed");
+        assert.strictEqual(reloadedLibMap.has("nhentai.vecs.jsonl.tmp"), false, "expected .vecs.jsonl.tmp removed");
+        assert.strictEqual(reloadedLibMap.has("nhentai.jsonl.tmp"), false, "expected .jsonl.tmp removed");
     });
 });

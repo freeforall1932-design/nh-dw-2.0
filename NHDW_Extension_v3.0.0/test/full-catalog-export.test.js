@@ -19,8 +19,13 @@ const { parseIndexText } = require("../build/test/library/indexFormat.js");
 const {
     FULL_CATALOG_SCHEMA,
     FULL_CATALOG_KIND,
+    VECS_CATALOG_KIND,
     fullCatalogFileNameForSite,
+    vecsCatalogFileNameForSite,
     isFullCatalogFileName,
+    isVecsCatalogFileName,
+    isLibrarianCompanionFileName,
+    isCatalogIndexFileName,
     sourceUrlForGallery,
     classifyCatalogTags,
     buildFullCatalogEntriesAsync,
@@ -28,6 +33,7 @@ const {
     parseFullCatalogText,
 } = require("../build/test/library/fullCatalogExport.js");
 const {
+    isCatalogIndexFileName: cliIsCatalogIndexFileName,
     exportIndexFileToFull,
     exportLibraryDirFullCatalogs,
     writeStageThenPromote,
@@ -56,13 +62,47 @@ function sampleNhentaiJsonl() {
 }
 
 describe("Full-metadata librarian catalog export (<site>.full.jsonl)", () => {
-    it("names <site>.full.jsonl cleanly and distinguishes it from positional <site>.jsonl", () => {
+    it("names <site>.full.jsonl & <site>.vecs.jsonl cleanly and filters library/ filenames accurately", () => {
         assert.strictEqual(FULL_CATALOG_SCHEMA, 1);
         assert.strictEqual(FULL_CATALOG_KIND, "full");
+        assert.strictEqual(VECS_CATALOG_KIND, "vecs");
         assert.strictEqual(fullCatalogFileNameForSite("nhentai"), "nhentai.full.jsonl");
+        assert.strictEqual(vecsCatalogFileNameForSite("nhentai"), "nhentai.vecs.jsonl");
+
         assert.strictEqual(isFullCatalogFileName("nhentai.full.jsonl"), true);
+        assert.strictEqual(isFullCatalogFileName("nhentai.vecs.jsonl"), false);
         assert.strictEqual(isFullCatalogFileName("nhentai.jsonl"), false);
         assert.strictEqual(isFullCatalogFileName("nhentai.full.jsonl.tmp"), false);
+
+        assert.strictEqual(isVecsCatalogFileName("nhentai.vecs.jsonl"), true);
+        assert.strictEqual(isVecsCatalogFileName("nhentai.full.jsonl"), false);
+        assert.strictEqual(isVecsCatalogFileName("nhentai.jsonl"), false);
+        assert.strictEqual(isVecsCatalogFileName("nhentai.vecs.jsonl.tmp"), false);
+
+        assert.strictEqual(isLibrarianCompanionFileName("nhentai.full.jsonl"), true);
+        assert.strictEqual(isLibrarianCompanionFileName("nhentai.vecs.jsonl"), true);
+        assert.strictEqual(isLibrarianCompanionFileName("nhentai.jsonl"), false);
+
+        // Canonical 4-class check across both browser and CLI helpers:
+        for (const fn of [isCatalogIndexFileName, cliIsCatalogIndexFileName]) {
+            assert.strictEqual(fn("nhentai.jsonl"), true, "<site>.jsonl must be parsed");
+            assert.strictEqual(fn("nhentai.full.jsonl"), false, "<site>.full.jsonl must be skipped");
+            assert.strictEqual(fn("nhentai.vecs.jsonl"), false, "<site>.vecs.jsonl must be skipped");
+            assert.strictEqual(fn("nhentai.jsonl.tmp"), false, "*.tmp must be skipped");
+            assert.strictEqual(fn("nhentai.full.jsonl.tmp"), false, "*.full.jsonl.tmp must be skipped");
+            assert.strictEqual(fn("nhentai.vecs.jsonl.tmp"), false, "*.vecs.jsonl.tmp must be skipped");
+            assert.strictEqual(fn("visual-tags"), false, "subdirectory names must be skipped");
+        }
+
+        // Also guard parseIndexText directly against 0-row companion headers:
+        assert.throws(
+            () => parseIndexText(JSON.stringify({ _meta: { schema: 1, kind: "full", site: "nhentai", count: 0 } }) + "\n"),
+            /companion "full" file is for librarian\.py/
+        );
+        assert.throws(
+            () => parseIndexText(JSON.stringify({ _meta: { schema: 1, kind: "vecs", site: "nhentai", dim: 384 } }) + "\n"),
+            /companion "vecs" file is for librarian\.py/
+        );
     });
 
     it("dedupes artist/group into authors, separates genre-classified tags, and infers status", () => {
@@ -194,7 +234,14 @@ describe("Node CLI tools/indexer/export-full.js (stage-then-promote & --library-
             assert.strictEqual(parsed.entries[0].description, "Card-level synopsis for embeddings");
             assert.ok(parsed.entries[0].genres.includes("manga"), "category tag from cards.jsonl must enrich genres");
 
-            // Also verify --library-dir batch scan skips *.full.jsonl and never recurses onto itself
+            // Also verify --library-dir batch scan skips *.full.jsonl, *.vecs.jsonl, and *.tmp
+            fs.writeFileSync(
+                path.join(libDir, "nhentai.vecs.jsonl"),
+                JSON.stringify({ _meta: { schema: 1, kind: "vecs", dim: 4, blob: "v1" } }) + "\n"
+                    + JSON.stringify({ key: "nhentai:366220", vec: [0.5, 0.5, 0.5, 0.5] }) + "\n",
+                "utf8"
+            );
+            fs.writeFileSync(path.join(libDir, "nhentai.vecs.jsonl.tmp"), "partial", "utf8");
             const batch = exportLibraryDirFullCatalogs({ rootDir: tmpRoot });
             assert.strictEqual(batch.exported.length, 1);
             assert.strictEqual(batch.exported[0].site, "nhentai");

@@ -129,6 +129,7 @@ async function copyDirectoryInto(sourceDir: any, destDir: any): Promise<number> 
         return 0; // nothing enumerable: nothing to copy
     }
     for (const name of names) {
+        if (/\.tmp$/i.test(name)) continue;
         try {
             const handle = await sourceDir.getFileHandle(name);
             const file = await handle.getFile();

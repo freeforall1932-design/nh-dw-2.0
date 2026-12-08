@@ -117,5 +117,8 @@ node tools/indexer/hitomi-crawl.js --ids ids.txt --out indexes/hitomi.jsonl --fu
 
 In the extension UI, **Library → Settings → Index import → Export librarian `.full.jsonl`**
 writes `<site>.full.jsonl` into `<root>/library/` (and automatically refreshes
-it on subsequent index imports / watch refreshes).
+it on subsequent index imports / watch refreshes). Both `library.html` and
+`export-full.js --library-dir` parse only primary `<site>.jsonl` catalogs and
+skip companion `<site>.full.jsonl`, librarian-owned `<site>.vecs.jsonl`, and
+`*.tmp` staging files.
 

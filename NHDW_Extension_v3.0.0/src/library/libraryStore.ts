@@ -13,7 +13,11 @@
 // Every failure is a named Error the UI can print in words, per house style.
 
 import { DATA_ROOT_LIBRARY_DIR, resolveRootDir } from "./dataRoot";
-import { fullCatalogFileNameForSite, isFullCatalogFileName } from "./fullCatalogExport";
+import {
+    fullCatalogFileNameForSite,
+    isCatalogIndexFileName,
+    vecsCatalogFileNameForSite,
+} from "./fullCatalogExport";
 
 const LIBRARY_DIR = "library";
 
@@ -64,12 +68,12 @@ export async function loadAllIndexes(): Promise<{ site: string; text: string }[]
     }
     names.sort();
     for (const name of names) {
-        if (!name.endsWith(".jsonl") || isFullCatalogFileName(name)) continue;
+        if (!isCatalogIndexFileName(name)) continue;
         try {
             const handle = await dir.getFileHandle(name);
             const file = await handle.getFile();
             const text = await file.text();
-            out.push({ site: name.slice(0, -".jsonl".length), text });
+            out.push({ site: name.replace(/\.jsonl$/i, ""), text });
         } catch (_) {
             // A single unreadable file must not kill the whole library load.
         }
@@ -124,18 +128,28 @@ export async function hasFullCatalogFile(site: string): Promise<boolean> {
     }
 }
 
-/** Remove one source's index file (and any companion .full.jsonl). Returns whether a file was removed. */
+/** Remove one source's index file (and any companion .full.jsonl / .vecs.jsonl / .tmp). Returns whether a file was removed. */
 export async function deleteIndexFile(site: string): Promise<boolean> {
     const dir = await libraryDirectory();
+    const indexName = fileNameForSite(site);
+    const fullName = fullCatalogFileNameForSite(site);
+    const vecsName = vecsCatalogFileNameForSite(site);
     let removed = false;
     try {
-        await dir.removeEntry(fileNameForSite(site));
+        await dir.removeEntry(indexName);
         removed = true;
     } catch (_) {
         removed = false;
     }
-    try { await dir.removeEntry(fullCatalogFileNameForSite(site)); } catch (_) { /* optional companion */ }
-    try { await dir.removeEntry(fullCatalogFileNameForSite(site) + ".tmp"); } catch (_) { /* optional staging */ }
+    for (const extra of [
+        indexName + ".tmp",
+        fullName,
+        fullName + ".tmp",
+        vecsName,
+        vecsName + ".tmp",
+    ]) {
+        try { await dir.removeEntry(extra); } catch (_) { /* optional companion / staging */ }
+    }
     return removed;
 }
 
