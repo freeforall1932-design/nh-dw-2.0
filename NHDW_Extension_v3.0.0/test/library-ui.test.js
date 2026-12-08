@@ -6,6 +6,7 @@
 //      on click.
 
 const assert = require("assert");
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
@@ -18,6 +19,7 @@ function makeOpfsStub(filesByDir = {}) {
     function makeDir(name) {
         const map = new Map(Object.entries(filesByDir[name] || {}));
         return {
+            _map: map,
             async *keys() {
                 for (const key of map.keys()) yield key;
             },
@@ -50,6 +52,7 @@ function makeOpfsStub(filesByDir = {}) {
     }
     const dirs = new Map();
     return {
+        _dirs: dirs,
         async getDirectory() {
             return {
                 async getDirectoryHandle(name, opts) {
@@ -93,9 +96,18 @@ async function bootLibrary({ hash = "", libraryFiles = {}, localStore = {}, onMe
         win.fetch = fetchImpl;
     }
 
+    if (crypto.webcrypto) {
+        Object.defineProperty(win, "crypto", {
+            configurable: true,
+            value: crypto.webcrypto
+        });
+    }
+    win.TextEncoder = TextEncoder;
+
+    const opfs = makeOpfsStub({ library: libraryFiles });
     Object.defineProperty(win.navigator, "storage", {
         configurable: true,
-        value: makeOpfsStub({ library: libraryFiles })
+        value: opfs
     });
 
     const store = Object.assign({}, localStore);
@@ -158,6 +170,7 @@ async function bootLibrary({ hash = "", libraryFiles = {}, localStore = {}, onMe
     await flushAsync();
     dom.sentMessages = sentMessages;
     dom.pageErrors = pageErrors;
+    dom.opfs = opfs;
     return dom;
 }
 
@@ -360,5 +373,121 @@ describe("library.html UI wiring (rail navigation + Browse #showMore)", () => {
         assert.strictEqual(fetchedUrls.length, 1, "clicking Refresh must invoke window.fetch for the watched tag");
         assert.ok(fetchedUrls[0].includes("tag_id=2") && fetchedUrls[0].includes("sort=date"));
         assert.ok(!doc.getElementById("watchStatus").textContent.includes("no fetch implementation"));
+    });
+
+    it("imports completed Hitomi-Downloader JSONL history via Settings -> Import Hitomi history", async () => {
+        const dom = await bootLibrary({
+            localStore: {
+                downloadHistory: {
+                    "nhentai:100": { filename: "ExistingLocal.cbz", when: 1700000000000 }
+                }
+            }
+        });
+        const doc = dom.window.document;
+        const input = doc.getElementById("hitomiHistoryImportFile");
+        assert.ok(input, "expected #hitomiHistoryImportFile in Settings -> Backups");
+
+        const payload = [
+            JSON.stringify({
+                type: "nhentai",
+                url: "https://nhentai.net/g/100/",
+                dir: "E:\\Hitomi\\OverwrittenShouldNotHappen.cbz",
+                complete: true,
+                timestamp: 1700005000
+            }),
+            JSON.stringify({
+                type: "hitomi",
+                url: "https://hitomi.la/galleries/2543210.html",
+                dir: "E:\\Hitomi\\ImportedFromHitomi.cbz",
+                complete: true,
+                timestamp: 1700006000
+            }),
+            JSON.stringify({
+                type: "hitomi",
+                url: "https://hitomi.la/galleries/9999999.html",
+                complete: false,
+                status: "incomplete"
+            })
+        ].join("\n");
+
+        Object.defineProperty(input, "files", {
+            configurable: true,
+            value: [{ async text() { return payload; } }]
+        });
+        input.dispatchEvent(new dom.window.Event("change"));
+        await flushAsync(16);
+
+        const msg = dom.sentMessages.find((m) => m.action === "historyImport");
+        assert.ok(msg, "expected historyImport message to extension worker");
+        assert.strictEqual(msg.history["nhentai:100"].filename, "ExistingLocal.cbz", "local record must win");
+        assert.strictEqual(msg.history["hitomi:2543210"].filename, "ImportedFromHitomi.cbz");
+        assert.strictEqual(msg.history["hitomi:9999999"], undefined, "incomplete task must not be imported");
+        assert.ok(doc.getElementById("backupStatus").textContent.includes("added 1 completed gallery record"));
+    });
+
+    it("exports <site>.full.jsonl via Settings -> Export librarian .full.jsonl and ignores .full.jsonl on reload", async () => {
+        const compactJsonl = buildLargeIndexJsonl(3);
+        const dom = await bootLibrary({
+            libraryFiles: { "nhentai.jsonl": compactJsonl }
+        });
+        const doc = dom.window.document;
+        const btn = doc.getElementById("exportFullCatalog");
+        assert.ok(btn, "expected #exportFullCatalog button in Settings");
+        btn.click();
+        for (let i = 0; i < 100 && btn.disabled; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        await flushAsync(8);
+
+        const libMap = dom.opfs._dirs.get("library")._map;
+        assert.strictEqual(libMap.get("nhentai.jsonl"), compactJsonl, "compact <site>.jsonl must stay untouched");
+        assert.strictEqual(libMap.has("nhentai.full.jsonl.tmp"), false, ".tmp staging file must be cleaned up");
+        const fullText = libMap.get("nhentai.full.jsonl");
+        assert.ok(fullText, "expected nhentai.full.jsonl to be written");
+        const lines = fullText.trim().split("\n");
+        assert.strictEqual(lines.length, 4);
+        assert.deepStrictEqual(JSON.parse(lines[0]), {
+            _meta: { schema: 1, kind: "full", site: "nhentai", count: 3 }
+        });
+        const firstEntry = JSON.parse(lines[1]);
+        assert.strictEqual(firstEntry.key, "nhentai:100001");
+        assert.ok(typeof firstEntry.thumb_path === "string" && firstEntry.thumb_path.startsWith("thumbs/"));
+        assert.ok(doc.getElementById("importStatus").textContent.includes("nhentai.full.jsonl (3 titles)"));
+
+        // Boot a fresh instance with nhentai.jsonl, nhentai.full.jsonl, nhentai.vecs.jsonl,
+        // and *.tmp files present: loadAllIndexes() must parse ONLY nhentai.jsonl, skip all
+        // companions + .tmp files with zero parse errors, and Remove must clean them up.
+        const vecsText = [
+            JSON.stringify({ _meta: { schema: 1, kind: "vecs", dim: 4, blob: "v1" } }),
+            JSON.stringify({ key: "nhentai:100001", vec: [0.5, 0.5, 0.5, 0.5] }),
+        ].join("\n") + "\n";
+        const domReloaded = await bootLibrary({
+            libraryFiles: {
+                "nhentai.jsonl": compactJsonl,
+                "nhentai.full.jsonl": fullText,
+                "nhentai.vecs.jsonl": vecsText,
+                "nhentai.full.jsonl.tmp": "stale-full-tmp",
+                "nhentai.vecs.jsonl.tmp": "stale-vecs-tmp",
+                "nhentai.jsonl.tmp": "stale-index-tmp",
+            }
+        });
+        const reloadedDoc = domReloaded.window.document;
+        assert.strictEqual(reloadedDoc.getElementById("importStatus").textContent, "");
+        assert.strictEqual(reloadedDoc.querySelectorAll("#results .card").length, 3);
+
+        const removeBtn = reloadedDoc.querySelector("#sourceList .sourceLine button");
+        assert.ok(removeBtn, "expected Remove button in #sourceList");
+        removeBtn.click();
+        for (let i = 0; i < 50 && domReloaded.opfs._dirs.get("library")._map.has("nhentai.jsonl"); i++) {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        await flushAsync(8);
+        const reloadedLibMap = domReloaded.opfs._dirs.get("library")._map;
+        assert.strictEqual(reloadedLibMap.has("nhentai.jsonl"), false, "expected primary <site>.jsonl removed");
+        assert.strictEqual(reloadedLibMap.has("nhentai.full.jsonl"), false, "expected companion <site>.full.jsonl removed");
+        assert.strictEqual(reloadedLibMap.has("nhentai.vecs.jsonl"), false, "expected companion <site>.vecs.jsonl removed");
+        assert.strictEqual(reloadedLibMap.has("nhentai.full.jsonl.tmp"), false, "expected .full.jsonl.tmp removed");
+        assert.strictEqual(reloadedLibMap.has("nhentai.vecs.jsonl.tmp"), false, "expected .vecs.jsonl.tmp removed");
+        assert.strictEqual(reloadedLibMap.has("nhentai.jsonl.tmp"), false, "expected .jsonl.tmp removed");
     });
 });

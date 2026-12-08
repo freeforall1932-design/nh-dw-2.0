@@ -85,6 +85,9 @@ function parseMeta(line: string, lineNo: number): IndexMeta {
     if (meta.schema !== INDEX_SCHEMA) {
         throw new IndexFormatError("unsupported index schema " + JSON.stringify(meta.schema) + " (this build reads schema " + INDEX_SCHEMA + ")", lineNo);
     }
+    if (typeof meta.kind === "string" && meta.kind !== "") {
+        throw new IndexFormatError('companion "' + meta.kind + '" file is for librarian.py — import the compact <site>.jsonl index instead', lineNo);
+    }
     if (typeof meta.site !== "string" || !meta.site) {
         throw new IndexFormatError('_meta.site must be a non-empty source slug', lineNo);
     }

@@ -386,9 +386,15 @@ async function testRealFsRoundTrip() {
         // Atomic state writes leave no tmp litter.
         assert.deepStrictEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp')), []);
 
-        const mapped = finishJob({ io, job: 'fs', site: 'nhentai', gz: true, log: () => {} });
+        const mapped = finishJob({ io, job: 'fs', site: 'nhentai', gz: true, full: true, log: () => {} });
         const plain = fs.readFileSync(path.join(dir, 'nhentai.jsonl'), 'utf8');
         assert.strictEqual(plain, mapped.text);
+        const fullPlain = fs.readFileSync(path.join(dir, 'nhentai.full.jsonl'), 'utf8');
+        assert.strictEqual(fullPlain, mapped.fullText);
+        assert.deepStrictEqual(JSON.parse(fullPlain.split('\n')[0]), {
+            _meta: { schema: 1, kind: 'full', site: 'nhentai', count: 2 },
+        });
+        assert.deepStrictEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp')), []);
         const zipped = fs.readFileSync(path.join(dir, 'nhentai.jsonl.gz'));
         assert.deepStrictEqual(Array.from(zipped.slice(0, 2)), [0x1f, 0x8b], 'the gzip copy is really gzip');
         const zlib = require('zlib');

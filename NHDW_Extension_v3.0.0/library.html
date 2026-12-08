@@ -103,7 +103,10 @@
       <label>Index file <input id="indexFile" type="file" accept=".jsonl,.gz,.json"></label>
       <p id="importStatus" class="hint" role="status" aria-live="polite"></p>
       <div id="sourceList"></div>
-      <div class="buttons"><button id="loadSample" type="button" class="secondary">Show bundled sample data</button></div>
+      <div class="buttons">
+        <button id="loadSample" type="button" class="secondary">Show bundled sample data</button>
+        <button id="exportFullCatalog" type="button" class="secondary">Export librarian .full.jsonl</button>
+      </div>
       <h2>Data root</h2>
       <p id="dataRootStatus" class="hint">Checking…</p>
       <div class="buttons">
@@ -140,6 +143,8 @@
         <button id="backupExport" type="button" class="secondary">Export backup</button>
         <input id="backupImportFile" type="file" accept=".json,application/json" style="display:none">
         <button id="backupImport" type="button" class="secondary">Import backup</button>
+        <input id="hitomiHistoryImportFile" type="file" accept=".json,.jsonl,application/json" style="display:none">
+        <button id="hitomiHistoryImport" type="button" class="secondary">Import Hitomi history</button>
       </div>
       <p id="backupStatus" class="hint" role="status" aria-live="polite"></p>
       <p class="hint">One JSON file carries the bookmark queue, the download history, the watches, the visited log and the dead marks. Import MERGES, never replaces: rows already here keep their status and file name, and this machine's records win. The panel's backup buttons moved here in the slim-down (INDEXER_PLAN.md §4).</p>

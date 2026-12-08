@@ -35,7 +35,19 @@ import {
     sortRowPositions,
 } from "./invertedIndex";
 import { buildSampleIndex } from "./sampleIndex";
-import { deleteIndexFile, libraryUsageEstimate, loadAllIndexes, saveIndexFile } from "./libraryStore";
+import {
+    deleteIndexFile,
+    hasFullCatalogFile,
+    libraryUsageEstimate,
+    loadAllIndexes,
+    saveFullCatalogFile,
+    saveIndexFile,
+} from "./libraryStore";
+import {
+    FullCatalogEnrichment,
+    buildFullCatalogEntriesAsync,
+    serializeFullCatalog,
+} from "./fullCatalogExport";
 import { composeGalleryKey, toGalleryKey } from "../utils/siteKeys";
 import { clearVisits, listAllVisits, VisitedEntry } from "../utils/visitedLog";
 import { DOWNLOAD_HISTORY_KEY } from "../utils/downloadHistory";
@@ -78,7 +90,7 @@ import { readListSettings } from "../utils/listSettings";
 import { getActiveNhentaiTabId } from "../preview/activeTabGallery";
 import { groupIdsBySite, QueueStartDeps, startQueueDownload } from "./queueStart";
 import { BookmarkRowDeps, buildBookmarkRow, statusLabel } from "./queueRows";
-import { BackupDeps, exportBackupFile, importBackupFile } from "./backupIO";
+import { BackupDeps, exportBackupFile, importBackupFile, importHitomiHistoryFile } from "./backupIO";
 import { mergeHistoryRows, MergedHistoryRow } from "./historyMerge";
 import {
     cacheStats,
@@ -600,6 +612,9 @@ async function refreshOneWatch(watch: Watch): Promise<void> {
     sources[sources.indexOf(source)] = buildSourceState(parsed, false);
     try {
         await saveIndexFile(meta.site, serializeIndex(parsed));
+        if (await hasFullCatalogFile(meta.site)) {
+            await exportFullCatalogForParsed(parsed);
+        }
     } catch (error: any) {
         status.textContent = "Refresh merged in memory but saving failed: " + (error && error.message ? error.message : String(error));
     }
@@ -929,6 +944,9 @@ async function importIndexFile(file: File): Promise<void> {
             }
             const merged = mergeParsedIndexes({ meta: base.meta, tags: base.tags, rows: base.rows }, parsed);
             await saveIndexFile(parsed.meta.site, serializeIndex(merged));
+            if (await hasFullCatalogFile(parsed.meta.site)) {
+                await exportFullCatalogForParsed(merged);
+            }
             await reloadFromStore();
             const added = merged.rows.length - base.rows.length;
             setImportStatus("Delta merged into " + parsed.meta.site + ": " + Math.max(0, added).toLocaleString() + " new title(s), "
@@ -937,10 +955,74 @@ async function importIndexFile(file: File): Promise<void> {
             return;
         }
         await saveIndexFile(parsed.meta.site, text);
+        if (await hasFullCatalogFile(parsed.meta.site)) {
+            await exportFullCatalogForParsed(parsed);
+        }
         await reloadFromStore();
         setImportStatus("Imported " + parsed.meta.site + ": " + parsed.rows.length.toLocaleString() + " titles, " + parsed.tags.size.toLocaleString() + " tags. Browse now runs on it.", false);
     } catch (error: any) {
         setImportStatus("Import refused: " + (error instanceof IndexFormatError || (error && error.message) ? error.message : String(error)), true);
+    }
+}
+
+async function collectFullCatalogEnrichments(): Promise<Record<string, FullCatalogEnrichment>> {
+    const enrichments: Record<string, FullCatalogEnrichment> = {};
+    try {
+        const visits = await listAllVisits();
+        for (const visit of visits) {
+            if (!visit || !visit.key) continue;
+            enrichments[visit.key] = {
+                coverUrl: visit.cover || undefined,
+                sourceUrl: visit.sourceUrl || undefined,
+            };
+        }
+    } catch (_) { /* visited log is optional enrichment */ }
+    for (const item of bookmarkState.items) {
+        const key = toGalleryKey(item.id, item.site);
+        if (!key) continue;
+        const prev = enrichments[key] || {};
+        enrichments[key] = {
+            coverUrl: prev.coverUrl || item.thumbnail || undefined,
+            sourceUrl: prev.sourceUrl || item.sourceUrl || undefined,
+        };
+    }
+    return enrichments;
+}
+
+async function exportFullCatalogForParsed(
+    parsed: ParsedIndex,
+    preloadedEnrichments?: Record<string, FullCatalogEnrichment>
+): Promise<{ fileName: string; count: number }> {
+    const enrichments = preloadedEnrichments || await collectFullCatalogEnrichments();
+    const entries = await buildFullCatalogEntriesAsync(parsed, { enrichments });
+    const text = serializeFullCatalog(parsed.meta.site, entries);
+    const fileName = await saveFullCatalogFile(parsed.meta.site, text);
+    return { fileName, count: entries.length };
+}
+
+async function exportAllFullCatalogs(button: HTMLButtonElement): Promise<void> {
+    const imported = sources.filter((s) => !s.isSample);
+    if (imported.length === 0) {
+        setImportStatus("Import at least one .jsonl index before exporting librarian .full.jsonl files.", true);
+        return;
+    }
+    button.disabled = true;
+    try {
+        setImportStatus("Exporting librarian .full.jsonl companion file(s)…", false);
+        const enrichments = await collectFullCatalogEnrichments();
+        const summaries: string[] = [];
+        for (const source of imported) {
+            const res = await exportFullCatalogForParsed(
+                { meta: source.meta, tags: source.tags, rows: source.rows },
+                enrichments
+            );
+            summaries.push(res.fileName + " (" + res.count.toLocaleString() + " titles)");
+        }
+        setImportStatus("Exported librarian full metadata: " + summaries.join(", ") + ".", false);
+    } catch (error: any) {
+        setImportStatus("Full metadata export failed: " + (error && error.message ? error.message : String(error)), true);
+    } finally {
+        button.disabled = false;
     }
 }
 
@@ -1508,6 +1590,9 @@ function wireSettings(): void {
             renderAll();
         }
         setImportStatus("Sample data is on alongside any imported indexes.", false);
+    });
+    $("exportFullCatalog").addEventListener("click", (event) => {
+        void exportAllFullCatalogs(event.currentTarget as HTMLButtonElement);
     });
     try {
         chrome.storage.local.get({ libraryAvgMbPerPage: 45 }, (elems: any) => {
@@ -2421,6 +2506,14 @@ function wireBackups(): void {
             renderWatchBar();
             renderWatchSettings();
             await refreshDeadMarksStatus();
+            await refreshQueueHistoryMarks();
+        });
+    });
+    $("hitomiHistoryImport").addEventListener("click", () => {
+        ($("hitomiHistoryImportFile") as HTMLInputElement).click();
+    });
+    $("hitomiHistoryImportFile").addEventListener("change", (event) => {
+        void importHitomiHistoryFile(backupDeps, event.currentTarget as HTMLInputElement).then(async () => {
             await refreshQueueHistoryMarks();
         });
     });

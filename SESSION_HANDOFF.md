@@ -1,10 +1,20 @@
 # Current Session Handoff — nh-dw-2.0
 
-## Latest State (2026-12-03, Branch `arena/a2ffbc95-nh-dw-2-0`, Base `main @ 07d2976`)
+## Latest State (2026-12-03, Branch `arena/0c808536-nh-dw-2-0`, Base `main @ 4aadb849`)
 
-**Status:** Post-PR #58 (`INDEXER_PLAN.md` Phases 1–6) review fixes landed + full multi-session architecture & roadmap written to **[LIBRARIAN_AND_MULTIROOT_PLAN.md](LIBRARIAN_AND_MULTIROOT_PLAN.md)** and **[WORKLIST.md](WORKLIST.md)**.
+**Status:** PR #59 merged (`main @ 4aadb849`) + **Phase 12a (`Hitomi-Downloader` research & `hitomiBridge.ts` + `Import Hitomi history`)** + **Librarian Companion Full-Metadata Export (`<root>/library/<site>.full.jsonl` via `fullCatalogExport.ts`, `Settings -> Export librarian .full.jsonl`, and `tools/indexer/export-full.js`) completed and verified green (`1,045` tests passing)**.
 
-### 1. What Shipped in This Session (Verified Green Offline, PR #59)
+### 1. What Shipped on `arena/0c808536-nh-dw-2-0` (Post-PR #59)
+- **Phase 12a — Unheld & Executed `Hitomi-Downloader` Research + Adapter Seam (`LIBRARIAN_AND_MULTIROOT_PLAN.md` §7.3):**
+  - Inspected `https://github.com/freeforall1932-design/Hitomi-Downloader` (`main @ 15ddfe53`, PR #1 merged; `python3 exe-reference/source_map.py --check` passed) across `src/extractor/*.py` (72 modules), `exe-reference/{README,DOWNLOAD-FLOW,READABLE}.md`, `SHA256SUMS`, `stable-payload.tsv`, and `test-payload.tsv`.
+  - Verified that the `2026-11-15` **Test** build (CPython 3.12 + PySide6, `89` `extractor.*` modules) adds a headless CLI (`hitomi_cli.main` → `cli_session.Session.run_task` → `hitomi_downloader.download_hitomi`) and an expanded HTTP/event server (`hitomi_server.{api,events,webkeys}` + `hitomi_server/static/docs.html`) plus `curl_cffi` and `comic_info`.
+  - Chose **Architecture A** (C# `Nhdw.Desktop.exe` WebView2 UI + `Hitomi-Downloader` Test-build sidecar via loopback `hitomi_server.api` / `hitomi_cli` `ArgumentList` + `.hds` JSONL history hook).
+  - Shipped `NHDW_Extension_v3.0.0/src/library/hitomiBridge.ts` (`test/hitomi-bridge.test.js`) and wired **`Settings -> Backups -> Import Hitomi history`** into `library.html`, `src/library/backupIO.ts`, and `src/library/library.ts` (`test/library-ui.test.js`).
+- **Shipped Companion Full-Metadata Export (`<root>/library/<site>.full.jsonl`) & `<site>.vecs.jsonl` Coexistence (Issue #61 / `koboldcpp` PR #3):**
+  - Built `NHDW_Extension_v3.0.0/src/library/fullCatalogExport.ts` + `src/library/libraryStore.ts` (`saveFullCatalogFile` stage-then-promote `.tmp` → final; `isCatalogIndexFileName` in `loadAllIndexes()` parses `<site>.jsonl` and skips `<site>.full.jsonl`, librarian-owned `<site>.vecs.jsonl`, and `*.tmp`; `deleteIndexFile` cleans up companion `.full.jsonl` / `.vecs.jsonl` / `.tmp`), live UI trigger **`Settings -> Index import -> Export librarian .full.jsonl`** (`library.html`, `src/library/library.ts` + auto-refresh on index import / watch refresh), and Node CLI **`tools/indexer/export-full.js`** (`--library-dir <root>` / `--in <site.jsonl[.gz]> [--cards <job.cards.jsonl>]`, plus `crawl.js --finish --full` & `hitomi-crawl.js --full`).
+  - Verified against `koboldcpp`'s `library-app/NHDW_HANDOFF.md` (Issue #61) and `librarian.py` (`key === "<site>:<id>"`, `thumb_path === "thumbs/<sha256(cover_url)>"`, exact `_meta: { schema: 1, kind: "full", site, count }`, and `indexFormat.ts` `_meta.kind` guard).
+
+### 1b. Previously Shipped in PR #59 (`main @ 4aadb849`, Verified Green Offline)
 - **Fixed 8 `library.html` / `src/library/*` bugs + extended CSS budget gate (red-first via `test/library-ui.test.js` & `test/theme-budget.test.js`):**
   1. `wireRail()` (`src/library/library.ts`): `"main > section[data-name]"` → `"#libraryContent > section[data-name]"` (restores rail button clicks + `library.html#queue` direct landing).
   2. `renderResults()` (`src/library/library.ts`): `more.hidden = refs.length > shownCount` → `more.hidden = refs.length <= shownCount`.
@@ -17,10 +27,10 @@
 - **Rebuilt & Verified:** `npm run build` (updated committed `js/library.js`), `npm test` (1,032 passing), `npm run test:smoke`, `npm run test:e2e`, and `npm run package:chrome` all exit `0`.
 
 ### 2. Standing Owner Constraints & Architecture Decisions for Next Sessions
-1. **KoboldCpp Colab Backend (`freeforall1932-design/koboldcpp`, branch `arena/e3c891f5-koboldcpp`):**
-   - Uses Colab's **default model** (`"Gemma4 E4B Uncensored (General)"` + `mmproj-BF16.gguf`, `40960` ctx) out of the box, while dynamically supporting any other model selected by the owner (`GET /api/extra/version` → `vision`, `embeddings`, `jinja`, `protected`).
-   - **Zero `manifest.json` host-permission changes:** `koboldcpp.py` (`L9712-L9719`) natively sends `Access-Control-Allow-Origin: <Origin>`, so `library.html` connects to `https://*.trycloudflare.com` via standard CORS `fetch` + `stream: true` SSE without violating `test/manifest.test.js`.
-   - **Pending Colab-agent handoff items:** (a) decouple `--embeddingsmodel` (`snowflake-arctic-embed-s`) from `has_checked_box` in `colab.ipynb` Cell 3 so embeddings co-load alongside preset `Template`s; (b) note `colab.ipynb` runs the prebuilt `koboldcpp-linux-x64` release binary rather than repo `koboldcpp.py`; (c) fix `elif` readiness race + poll `127.0.0.1:5001/api/extra/version`; (d) optional `--password` Bearer token + `--jinja`.
+1. **KoboldCpp Colab Backend (`freeforall1932-design/koboldcpp`, `concedo @ 91c5c0e8`):**
+   - Uses Colab's **default model** (`"Gemma4 E4B Uncensored (General)"` + `mmproj-BF16.gguf`, `40960` ctx) out of the box alongside `"Library Vision 8B (Library)"` (`Qwen3-VL-8B-Instruct-abliterated-v2.Q6_K.gguf` + `mmproj-Q8_0.gguf`, `32768` ctx), while dynamically supporting any other model selected by the owner (`GET /api/extra/version` → `vision`, `embeddings`, `jinja`, `protected`).
+   - **Zero `manifest.json` host-permission changes & no duplicate MV3 extension in `koboldcpp`:** `koboldcpp.py` (`L9712-L9719`) natively sends `Access-Control-Allow-Origin: <Origin>`, so `library.html` connects to `https://*.trycloudflare.com` via standard CORS `fetch` + `stream: true` SSE without violating `test/manifest.test.js`. `nh-dw-2.0` owns the MV3 extension + UI; `koboldcpp` owns the Colab server + headless `library-app/librarian.py` `.jsonl` sidecar generator.
+   - **Delivered Colab-agent contract (Issue #61 / `koboldcpp` PR #3):** `CoLoadEmbeddings=True` (`snowflake-arctic-embed-s-Q4_0.gguf`), readiness poller on `127.0.0.1:5001/api/extra/version`, masked `ApiPassword` Bearer auth + `--jinja`, `<= 448px` JPEG q85 context budget (`<= 5` imgs/index, `<= 4` imgs/find, `<= 200` rerank windows, chat `system + 10` turns, `16384` ctx recommended for index/find vs `32768` for Task mode), `<root>/library/visual-tags/<site>.jsonl` VLM sidecars, and `<root>/library/<site>.vecs.jsonl` text-vector cache.
 2. **True Multimodal Vision — NEVER OCR (`LIBRARIAN_AND_MULTIROOT_PLAN.md` §1.4 & §5.2):**
    - **Explicit owner rule:** Use VLM **Vision** (`--mmproj`), **not OCR**. The model must perceive visual traits such as *"thumbnail is a kid in a sundress with white hair, colored on thumbnail only — not full color"*:
      - Infer negative tag `MUST_NOT: tag:full color` + soft-boost matching source tags (`white hair`, `sundress`, etc. when present in that source's tag dictionary, never as a hard filter since sites like `nhentai` omit hair/outfit tags).
@@ -34,9 +44,9 @@
    - Reconnecting `E:` deduplicates `(site, id)` in memory immediately and diffs `<D:>/library/volume-ledger.json` vs `<E:>/library/volume-ledger.json` across archives, slices, and sample packs—warning the user and offering safe user-confirmed cleanup (`Keep on E:, delete on D:` / `Keep on D:, delete on E:`, verifying `getFile().size > 0` before any deletion).
 5. **Mihon-Style `Sources` Management (`LIBRARIAN_AND_MULTIROOT_PLAN.md` §2):**
    - Direct Android `.apk`/`.dex` Mihon extensions cannot execute in MV3; instead, port Keiyoushi `lib-multisrc` theme engines (`Madara`, `MangaThemesia`, `WPComics`, `FoolSlide`) in TypeScript + JSON descriptors harvested via user-gesture `activeTab`, with an optional Suwayomi-Server / `.tachibk` bridge.
-6. **Standalone Windows `.exe` in C# (`gifscythe` Sandbox Playbook) & `Hitomi-Downloader` (`ON HOLD`):**
+6. **Standalone Windows `.exe` in C# (`gifscythe` Sandbox Playbook) & `Hitomi-Downloader` (`Phase 12a Shipped`):**
    - **Sandbox environment truth (verified 2026-12-03, matching `freeforall1932-design/gifscythe` `csharp/README.md` & `UNIVERSAL_AGENT_CONTEXT_v4.md`):** Sandbox has `node v22.22.3`, `python3 3.11.2`, `gcc 12.2.0` (Linux), and **no `dotnet` SDK, `mingw-w64`, `wine`, or NuGet network egress**. Per `gifscythe`'s lessons (`build_qt6_local.sh` vs `csharp-spike`), avoid C/C++/Qt manual memory & 15-minute source builds; use **C# (.NET 8/9) + WebView2 (`Nhdw.Desktop`)** with automatic GC, `System.Text.Json` source-gen, `AddHostObjectToScript` mounting `library.html` directly, native `DriveInfo.GetDrives()` `D:`/`E:` hotplug, local `npm test` verification in sandbox, and `dotnet publish -r win-x64 --self-contained` on GitHub Actions `windows-latest` (workflow staged in `NHDW_Extension_v3.0.0/ci/pending-workflows/`, never `.github/workflows/**`).
-   - **`Hitomi-Downloader` (`https://github.com/freeforall1932-design/Hitomi-Downloader`) — `ON HOLD`:** Right now there are only 2 archives (`Hitomi-Downloader-master.zip` and `Hitomi Downloader.tar`) in that repo; the owner will upload the latest release `.exe` and test `.exe` there later. Keep Phase 12 on hold until uploaded; when resumed, follow `LIBRARIAN_AND_MULTIROOT_PLAN.md` §7.3 to inspect the repo as a complete setup (release `.exe` + test `.exe` + 72 Python extractors), map its RPC/CLI job seam + download-history DB schema, and wire C# `Nhdw.Desktop` / Library UI + history sync over clean licensing boundaries.
+   - **`Hitomi-Downloader` (`https://github.com/freeforall1932-design/Hitomi-Downloader`, `main @ 15ddfe53`) — Phase 12a Completed, Phase 12b Paired with Phase 11:** Architecture A chosen (C# `Nhdw.Desktop` + Test-build `hitomi_server.api` / `hitomi_cli` sidecar + `.hds` JSONL history hook); `src/library/hitomiBridge.ts` and `Settings -> Backups -> Import Hitomi history` are live and unit/UI-tested. Phase 12b wires live C# loopback/process execution inside `Nhdw.Desktop`.
 7. **Owner Skill Repositories Mapped to Build Plan (`LIBRARIAN_AND_MULTIROOT_PLAN.md` §8):**
    - `freeforall1932-design/skills-repo` (`.claude/skills/one-skill/`): `code-craft.md` (deep-module seam TDD), `ui-craft.md` + `responsive-access.md` + `scripts/contrast-check.py` (anti-slop UI + WCAG AA checks), `secure-and-harden.md` (boundary sanitization + offline-vs-live proof honesty), `think-first.md` (additive sidecars).
    - `freeforall1932-design/skills`: `DESIGN-IT-TWICE.md`, `domain-modeling`, `diagnosing-bugs`, `code-review`.
@@ -45,7 +55,7 @@
 
 ### 3. Next Session Pickup Order
 1. Run mandatory review check on `git log -1 -p` / working tree (`npm ci && npm test` in `NHDW_Extension_v3.0.0/`).
-2. Execute the next chosen slice from `WORKLIST.md` (`Phase 7: Multi-Volume Storage & Reconciler` → `Phase 8: Sources Tab & Slice/Sample Pack Indexer` → `Phase 9: KoboldCpp Client & Chat` → `Phase 10: VLM Task Loop` → `Phase 11: C# WebView2 Desktop .exe`; keep `Phase 12: Hitomi-Downloader` **ON HOLD** until the release `.exe` and test `.exe` are uploaded to `https://github.com/freeforall1932-design/Hitomi-Downloader`).
+2. Execute the next chosen slice from `WORKLIST.md` (`Phase 7: Multi-Volume Storage & Reconciler` → `Phase 8: Sources Tab & Slice/Sample Pack Indexer` → `Phase 9: KoboldCpp Client & Chat` → `Phase 10: VLM Task Loop` → `Phase 11 + 12b: C# WebView2 Desktop .exe + Hitomi-Downloader Live Sidecar`).
 
 ---
 
