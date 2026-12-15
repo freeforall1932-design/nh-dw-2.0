@@ -91,6 +91,7 @@ async function bootLibrary({ hash = "", libraryFiles = {}, localStore = {}, onMe
     const win = dom.window;
     const sentMessages = [];
     const localListeners = [];
+    const openedTabs = [];
 
     if (typeof fetchImpl === "function") {
         win.fetch = fetchImpl;
@@ -163,6 +164,9 @@ async function bootLibrary({ hash = "", libraryFiles = {}, localStore = {}, onMe
         },
         permissions: {
             contains(_query, cb) { cb(true); }
+        },
+        tabs: {
+            create(options, cb) { openedTabs.push(options); if (cb) cb({ id: openedTabs.length }); }
         }
     };
 
@@ -171,6 +175,8 @@ async function bootLibrary({ hash = "", libraryFiles = {}, localStore = {}, onMe
     dom.sentMessages = sentMessages;
     dom.pageErrors = pageErrors;
     dom.opfs = opfs;
+    dom.openedTabs = openedTabs;
+    dom.store = store;
     return dom;
 }
 
@@ -423,6 +429,148 @@ describe("library.html UI wiring (rail navigation + Browse #showMore)", () => {
         assert.strictEqual(msg.history["hitomi:2543210"].filename, "ImportedFromHitomi.cbz");
         assert.strictEqual(msg.history["hitomi:9999999"], undefined, "incomplete task must not be imported");
         assert.ok(doc.getElementById("backupStatus").textContent.includes("added 1 completed gallery record"));
+    });
+
+    it("saves, opens, tests and clears Translator settings without automatic requests", async () => {
+        const requests = [];
+        const dom = await bootLibrary({
+            localStore: { libraryTranslatorUrl: "https://saved.example.com", libraryTranslatorToken: "saved-token", libraryTranslatorTokenUrl: "https://saved.example.com" },
+            async fetchImpl(url, init) {
+                requests.push({ url, init });
+                return { status: 200, ok: true, headers: { get: () => "application/json" }, async json() { return { result: "MangaTranslator", version: "1.0.0", slot: "translator" }; } };
+            }
+        });
+        const doc = dom.window.document;
+        const input = doc.getElementById("translatorUrl");
+        const token = doc.getElementById("translatorToken");
+        const save = doc.getElementById("translatorSave");
+        const open = doc.getElementById("translatorOpen");
+        const test = doc.getElementById("translatorTest");
+        const clear = doc.getElementById("translatorClear");
+        const status = doc.getElementById("translatorStatus");
+        assert.strictEqual(input.value, "https://saved.example.com");
+        assert.strictEqual(token.value, "saved-token");
+        assert.strictEqual(token.type, "password");
+        assert.strictEqual(requests.length, 0, "loading Settings must not contact the Translator");
+        assert.ok(!open.disabled && !test.disabled && !clear.disabled);
+
+        input.value = "https://new.example.com/prefix/api/info";
+        input.dispatchEvent(new dom.window.Event("input"));
+        assert.strictEqual(token.value, "", "changing the URL must clear the old token from the field");
+        open.click();
+        assert.strictEqual(dom.openedTabs[0].url, "https://new.example.com/prefix");
+        assert.ok(!dom.openedTabs[0].url.includes("token"), "Open must not put the token in the URL");
+        assert.strictEqual(dom.store.libraryTranslatorUrl, "https://saved.example.com", "Open must not silently save edits");
+        token.value = "fixture-token";
+        token.dispatchEvent(new dom.window.Event("input"));
+        save.click();
+        assert.strictEqual(dom.store.libraryTranslatorUrl, "https://new.example.com/prefix");
+        assert.strictEqual(dom.store.libraryTranslatorToken, "fixture-token");
+        assert.strictEqual(dom.store.libraryTranslatorTokenUrl, "https://new.example.com/prefix");
+        assert.strictEqual(input.value, "https://new.example.com/prefix");
+        assert.ok(status.textContent.includes("saved locally"));
+        assert.strictEqual(requests.length, 0, "saving must not contact the Translator");
+
+        test.click();
+        await flushAsync(12);
+        assert.strictEqual(requests.length, 1);
+        assert.strictEqual(requests[0].url, "https://new.example.com/prefix/api/extra/version");
+        assert.strictEqual(requests[0].init.credentials, "omit");
+        assert.strictEqual(requests[0].init.headers["X-Translator-Token"], "fixture-token");
+        assert.ok(status.textContent.includes("Connected"));
+        assert.ok(status.textContent.includes("v1.0.0"));
+
+        clear.click();
+        assert.strictEqual(dom.store.libraryTranslatorUrl, "");
+        assert.strictEqual(dom.store.libraryTranslatorToken, "");
+        assert.strictEqual(dom.store.libraryTranslatorTokenUrl, "");
+        assert.strictEqual(input.value, "");
+        assert.strictEqual(token.value, "");
+        assert.ok(open.disabled && test.disabled && clear.disabled);
+        assert.strictEqual(requests.length, 1, "clearing must not contact the Translator");
+    });
+
+    it("rejects unsafe Translator URLs and leaves saved settings unchanged", async () => {
+        const requests = [];
+        const dom = await bootLibrary({
+            localStore: { libraryTranslatorUrl: "https://saved.example.com", libraryTranslatorToken: "saved-token", libraryTranslatorTokenUrl: "https://saved.example.com" },
+            async fetchImpl(url) { requests.push(url); throw new TypeError("Failed to fetch"); }
+        });
+        const doc = dom.window.document;
+        const input = doc.getElementById("translatorUrl");
+        const status = doc.getElementById("translatorStatus");
+        input.value = "http://remote.example.com:5002";
+        input.dispatchEvent(new dom.window.Event("input"));
+        doc.getElementById("translatorSave").click();
+        assert.strictEqual(dom.store.libraryTranslatorUrl, "https://saved.example.com");
+        assert.strictEqual(dom.store.libraryTranslatorToken, "saved-token");
+        assert.ok(status.classList.contains("bad"));
+        assert.ok(status.textContent.includes("HTTPS"));
+        assert.strictEqual(requests.length, 0);
+
+        input.value = "https://saved.example.com";
+        input.dispatchEvent(new dom.window.Event("input"));
+        doc.getElementById("translatorTest").click();
+        await flushAsync(12);
+        assert.strictEqual(requests.length, 1);
+        assert.ok(status.textContent.includes("network or CORS"));
+        assert.ok(status.textContent.includes("open the Web UI"));
+        assert.ok(!doc.getElementById("translatorOpen").disabled);
+    });
+
+    it("clears invalid saved settings and ignores stale test results after editing", async () => {
+        const invalid = await bootLibrary({ localStore: { libraryTranslatorUrl: "javascript:alert(1)", libraryTranslatorToken: "fixture-token" } });
+        const invalidDoc = invalid.window.document;
+        assert.ok(invalidDoc.getElementById("translatorStatus").textContent.includes("invalid"));
+        assert.strictEqual(invalidDoc.getElementById("translatorClear").disabled, false);
+        invalidDoc.getElementById("translatorClear").click();
+        assert.strictEqual(invalid.store.libraryTranslatorUrl, "");
+        assert.strictEqual(invalid.store.libraryTranslatorToken, "");
+
+        let resolveRequest;
+        const dom = await bootLibrary({
+            localStore: { libraryTranslatorUrl: "https://saved.example.com" },
+            fetchImpl() { return new Promise((resolve) => { resolveRequest = resolve; }); }
+        });
+        const doc = dom.window.document;
+        const input = doc.getElementById("translatorUrl");
+        const test = doc.getElementById("translatorTest");
+        const status = doc.getElementById("translatorStatus");
+        test.click();
+        assert.strictEqual(test.disabled, true);
+        input.value = "https://edited.example.com";
+        input.dispatchEvent(new dom.window.Event("input"));
+        resolveRequest({ status: 200, ok: true, headers: { get: () => "application/json" }, async json() { return { result: "MangaTranslator", version: "1.0.0", slot: "translator" }; } });
+        await flushAsync(12);
+        assert.strictEqual(status.textContent, "Unsaved Translator settings.");
+        assert.strictEqual(test.disabled, false);
+    });
+
+    it("does not load a stored token bound to a different Translator URL", async () => {
+        const dom = await bootLibrary({ localStore: {
+            libraryTranslatorUrl: "https://new.example.com",
+            libraryTranslatorToken: "old-token",
+            libraryTranslatorTokenUrl: "https://old.example.com"
+        } });
+        const doc = dom.window.document;
+        assert.strictEqual(doc.getElementById("translatorToken").value, "");
+        assert.ok(doc.getElementById("translatorStatus").textContent.includes("not bound"));
+        assert.strictEqual(doc.getElementById("translatorClear").disabled, false);
+    });
+
+    it("warns when the configured URL is the search-only Librarian slot", async () => {
+        const dom = await bootLibrary({
+            localStore: { libraryTranslatorUrl: "https://librarian.example.com" },
+            async fetchImpl() { return { status: 200, ok: true, headers: { get: () => "application/json" }, async json() { return { result: "MangaTranslator", version: "1.0.0", slot: "librarian" }; } }; }
+        });
+        const doc = dom.window.document;
+        doc.getElementById("translatorTest").click();
+        await flushAsync(12);
+        const status = doc.getElementById("translatorStatus");
+        assert.ok(status.classList.contains("bad"));
+        assert.ok(status.textContent.includes("search-only"));
+        assert.ok(status.textContent.includes("Translator Web UI URL"));
+        assert.strictEqual(doc.getElementById("translatorOpen").disabled, false);
     });
 
     it("exports <site>.full.jsonl via Settings -> Export librarian .full.jsonl and ignores .full.jsonl on reload", async () => {

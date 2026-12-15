@@ -196,6 +196,83 @@ describe("Full-metadata librarian catalog export (<site>.full.jsonl)", () => {
 });
 
 describe("Node CLI tools/indexer/export-full.js (stage-then-promote & --library-dir)", () => {
+    it("rejects path-like source slugs in direct and directory exports before writing outside the library", () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nhdw-full-export-"));
+        try {
+            const libDir = path.join(tmpRoot, "library");
+            fs.mkdirSync(libDir);
+            const compactPath = path.join(libDir, "input.jsonl");
+            for (const site of ["../escaped", "../../escaped", "nested/site", "nested\\site", ".", "..", "nhentai:other"]) {
+                fs.writeFileSync(compactPath, JSON.stringify({ _meta: { schema: 1, site, count: 0 } }) + "\n");
+                assert.throws(() => exportIndexFileToFull({ inPath: compactPath }), /invalid.*source slug/i, site);
+                assert.throws(() => exportLibraryDirFullCatalogs({ rootDir: tmpRoot }), /invalid.*source slug/i, site);
+            }
+            assert.deepStrictEqual(fs.readdirSync(tmpRoot), ["library"]);
+            assert.deepStrictEqual(fs.readdirSync(libDir), ["input.jsonl"]);
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
+    it("accepts safe dotted slugs and skips non-primary companion kinds", () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nhdw-full-export-"));
+        try {
+            const libDir = path.join(tmpRoot, "library");
+            fs.mkdirSync(libDir);
+            const input = path.join(libDir, "input.jsonl");
+            fs.writeFileSync(input, JSON.stringify({ _meta: { schema: 1, site: "custom.site-2", count: 0 } }) + "\n");
+            const result = exportIndexFileToFull({ inPath: input });
+            assert.strictEqual(result.site, "custom.site-2");
+            assert.strictEqual(result.outPath, path.join(libDir, "custom.site-2.full.jsonl"));
+            assert.strictEqual(exportLibraryDirFullCatalogs({ rootDir: tmpRoot, siteFilter: "custom.site-2" }).exported.length, 1);
+            fs.writeFileSync(input, JSON.stringify({ _meta: { schema: 1, kind: "vecs", site: "custom.site-2" } }) + "\n");
+            assert.throws(() => exportIndexFileToFull({ inPath: input }), /not a compact/i);
+            assert.strictEqual(exportLibraryDirFullCatalogs({ rootDir: tmpRoot }).exported.length, 0);
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
+    it("uses distinct exclusive staging names and cleans its own temp when promotion fails", () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nhdw-full-export-"));
+        const target = path.join(tmpRoot, "nhentai.full.jsonl");
+        const realOpen = fs.openSync;
+        const realFsync = fs.fsyncSync;
+        const opened = [];
+        fs.openSync = function (file, flags, ...rest) {
+            if (String(file).endsWith(".tmp")) opened.push({ file: String(file), flags });
+            return realOpen.call(this, file, flags, ...rest);
+        };
+        try {
+            writeStageThenPromote(target, "first", true);
+            writeStageThenPromote(target, "second", true);
+            assert.strictEqual(opened.length, 4);
+            assert.strictEqual(new Set(opened.map((entry) => entry.file)).size, 4);
+            for (const entry of opened) {
+                assert.ok(entry.file.includes("." + process.pid + "."), entry.file);
+                assert.strictEqual(entry.flags, "wx");
+            }
+            assert.deepStrictEqual(fs.readdirSync(tmpRoot).sort(), ["nhentai.full.jsonl", "nhentai.full.jsonl.gz"]);
+            fs.fsyncSync = () => { throw new Error("simulated fsync failure"); };
+            assert.throws(() => writeStageThenPromote(target, "do not replace"), /simulated fsync failure/);
+            assert.strictEqual(fs.readFileSync(target, "utf8"), "second");
+            assert.deepStrictEqual(fs.readdirSync(tmpRoot).sort(), ["nhentai.full.jsonl", "nhentai.full.jsonl.gz"]);
+            let fsyncs = 0;
+            fs.fsyncSync = (fd) => {
+                if (++fsyncs === 2) throw new Error("simulated gzip fsync failure");
+                return realFsync.call(fs, fd);
+            };
+            assert.throws(() => writeStageThenPromote(target, "do not replace either", true), /simulated gzip fsync failure/);
+            assert.strictEqual(fs.readFileSync(target, "utf8"), "second");
+            assert.strictEqual(require("zlib").gunzipSync(fs.readFileSync(target + ".gz")).toString(), "second");
+            assert.deepStrictEqual(fs.readdirSync(tmpRoot).sort(), ["nhentai.full.jsonl", "nhentai.full.jsonl.gz"]);
+        } finally {
+            fs.openSync = realOpen;
+            fs.fsyncSync = realFsync;
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
     it("writes via *.tmp stage-then-promote, leaves <site>.jsonl untouched, and enriches from cards.jsonl", () => {
         const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nhdw-full-export-"));
         try {

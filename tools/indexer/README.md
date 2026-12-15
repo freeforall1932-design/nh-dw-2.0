@@ -101,7 +101,8 @@ stored base refuses with the reason; the merged result is a full file.
 search (exact `authors` / `genres` / `status` filters + `/v1/embeddings` text
 vectors over `title` + `tags` + `description` + local VLM `thumb_path`).
 Existing `<site>.jsonl` files are never altered; writes use stage-then-promote
-(`*.tmp` → atomic rename).
+(unique `*.tmp` per process → atomic rename). Source slugs in index headers must
+be safe identifiers (letters, numbers, dots, underscores or hyphens; no leading dot); paths are refused.
 
 ```bash
 # Convert every <site>.jsonl inside an nh-dw data root in place:

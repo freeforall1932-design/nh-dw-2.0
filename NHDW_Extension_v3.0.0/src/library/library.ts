@@ -48,6 +48,7 @@ import {
     buildFullCatalogEntriesAsync,
     serializeFullCatalog,
 } from "./fullCatalogExport";
+import { normalizeTranslatorToken, normalizeTranslatorUrl, probeTranslator, TRANSLATOR_TOKEN_STORAGE, TRANSLATOR_TOKEN_URL_STORAGE, TRANSLATOR_URL_STORAGE } from "./translatorEndpoint";
 import { composeGalleryKey, toGalleryKey } from "../utils/siteKeys";
 import { clearVisits, listAllVisits, VisitedEntry } from "../utils/visitedLog";
 import { DOWNLOAD_HISTORY_KEY } from "../utils/downloadHistory";
@@ -1509,7 +1510,195 @@ async function refreshDeadMarksStatus(): Promise<void> {
 
 // ------------------------------------------------------------- settings
 
+function wireTranslatorSettings(): void {
+    const input = $("translatorUrl") as HTMLInputElement;
+    const tokenInput = $("translatorToken") as HTMLInputElement;
+    const save = $("translatorSave") as HTMLButtonElement;
+    const open = $("translatorOpen") as HTMLButtonElement;
+    const test = $("translatorTest") as HTMLButtonElement;
+    const clear = $("translatorClear") as HTMLButtonElement;
+    const status = $("translatorStatus");
+    let savedUrl = "";
+    let savedToken = "";
+    let storedPresent = false;
+    let testing = false;
+    let revision = 0;
+
+    function setStatus(message: string, bad: boolean = false): void {
+        status.textContent = message;
+        status.className = bad ? "hint bad" : "hint";
+    }
+    function updateButtons(): void {
+        const hasUrl = !!input.value.trim();
+        open.disabled = !hasUrl;
+        test.disabled = !hasUrl || testing;
+        clear.disabled = !hasUrl && !tokenInput.value.trim() && !storedPresent;
+    }
+    function runtimeError(): string {
+        try { return chrome.runtime && chrome.runtime.lastError ? String(chrome.runtime.lastError.message || "Unavailable") : ""; }
+        catch (_) { return ""; }
+    }
+    function currentSettings(): { url: string; token: string } | null {
+        try {
+            return { url: normalizeTranslatorUrl(input.value), token: normalizeTranslatorToken(tokenInput.value) };
+        } catch (error) {
+            setStatus(error instanceof Error ? error.message : "Enter valid Translator settings.", true);
+            return null;
+        }
+    }
+    function savedStatus(): string {
+        if (!savedUrl && !savedToken) return "No Translator URL saved.";
+        return savedToken ? "Translator URL and token saved locally." : "Translator URL saved.";
+    }
+    function persist(url: string, token: string): void {
+        try {
+            chrome.storage.local.set({
+                [TRANSLATOR_URL_STORAGE]: url,
+                [TRANSLATOR_TOKEN_STORAGE]: token,
+                [TRANSLATOR_TOKEN_URL_STORAGE]: token ? url : "",
+            }, () => {
+                if (runtimeError()) {
+                    setStatus("Could not save Translator settings in this browser.", true);
+                    return;
+                }
+                savedUrl = url;
+                savedToken = token;
+                storedPresent = !!url || !!token;
+                input.value = url;
+                tokenInput.value = token;
+                updateButtons();
+                setStatus(url ? (token ? "Translator URL and token saved locally." : "Translator URL saved.") : "Translator URL and token cleared.");
+            });
+        } catch (_) {
+            setStatus("Could not save Translator settings in this browser.", true);
+        }
+    }
+    function readStored(elems: any): void {
+        const rawUrl = elems && elems[TRANSLATOR_URL_STORAGE];
+        const rawToken = elems && elems[TRANSLATOR_TOKEN_STORAGE];
+        const rawBinding = elems && elems[TRANSLATOR_TOKEN_URL_STORAGE];
+        storedPresent = (typeof rawUrl === "string" && !!rawUrl.trim()) || (typeof rawToken === "string" && !!rawToken.trim()) || (typeof rawBinding === "string" && !!rawBinding.trim());
+        let nextUrl = "";
+        let nextToken = "";
+        let issue = "";
+        try { nextUrl = normalizeTranslatorUrl(rawUrl); }
+        catch (_) { issue = "The saved Translator URL is invalid; clear it or enter a new one."; }
+        try {
+            const token = normalizeTranslatorToken(rawToken);
+            const binding = typeof rawBinding === "string" ? normalizeTranslatorUrl(rawBinding) : "";
+            if (token && nextUrl && binding === nextUrl) nextToken = token;
+            else if (token && nextUrl) issue = "The saved token is not bound to this Translator URL; re-enter it for this URL.";
+        } catch (_) { issue = "The saved Translator token is invalid; clear it or enter a new one."; }
+        if (!input.value.trim() || input.value.trim() === savedUrl) input.value = nextUrl;
+        if (!tokenInput.value.trim() || tokenInput.value.trim() === savedToken) tokenInput.value = nextToken;
+        savedUrl = nextUrl;
+        savedToken = nextToken;
+        if (issue) setStatus(issue, true);
+        else if (savedUrl) setStatus(savedStatus());
+        else setStatus("No Translator URL saved.");
+        updateButtons();
+    }
+
+    try {
+        chrome.storage.local.get({ [TRANSLATOR_URL_STORAGE]: "", [TRANSLATOR_TOKEN_STORAGE]: "", [TRANSLATOR_TOKEN_URL_STORAGE]: "" }, (elems: any) => {
+            if (runtimeError()) { setStatus("Could not read saved Translator settings.", true); return; }
+            readStored(elems);
+        });
+    } catch (_) { /* the user can still enter settings for this session */ }
+    try {
+        chrome.storage.onChanged.addListener((changes: any, area: string) => {
+            if (area !== "local" || !changes || (!changes[TRANSLATOR_URL_STORAGE] && !changes[TRANSLATOR_TOKEN_STORAGE] && !changes[TRANSLATOR_TOKEN_URL_STORAGE])) return;
+            const elems: any = {
+                [TRANSLATOR_URL_STORAGE]: savedUrl,
+                [TRANSLATOR_TOKEN_STORAGE]: savedToken,
+                [TRANSLATOR_TOKEN_URL_STORAGE]: savedToken ? savedUrl : "",
+            };
+            for (const key of [TRANSLATOR_URL_STORAGE, TRANSLATOR_TOKEN_STORAGE, TRANSLATOR_TOKEN_URL_STORAGE]) {
+                if (changes[key]) elems[key] = changes[key].newValue;
+            }
+            readStored(elems);
+        });
+    } catch (_) { /* storage events are optional */ }
+
+    input.addEventListener("input", () => {
+        revision++;
+        try {
+            const next = normalizeTranslatorUrl(input.value);
+            if (savedUrl && next && next !== savedUrl && tokenInput.value.trim()) {
+                tokenInput.value = "";
+                setStatus("URL changed; re-enter the token for this Translator.");
+            } else if (input.value.trim() === savedUrl && tokenInput.value.trim() === savedToken) setStatus(savedStatus());
+            else setStatus("Unsaved Translator settings.");
+        } catch (_) { setStatus("Unsaved Translator settings."); }
+        updateButtons();
+    });
+    tokenInput.addEventListener("input", () => {
+        revision++;
+        updateButtons();
+        setStatus(input.value.trim() === savedUrl && tokenInput.value.trim() === savedToken ? savedStatus() : "Unsaved Translator settings.");
+    });
+    save.addEventListener("click", () => {
+        const current = currentSettings();
+        if (!current) return;
+        if (!current.url && current.token) { setStatus("Enter a Translator URL before saving a token.", true); return; }
+        revision++;
+        persist(current.url, current.token);
+    });
+    clear.addEventListener("click", () => {
+        revision++;
+        input.value = "";
+        tokenInput.value = "";
+        persist("", "");
+    });
+    open.addEventListener("click", () => {
+        let url = "";
+        try { url = normalizeTranslatorUrl(input.value); }
+        catch (error) { setStatus(error instanceof Error ? error.message : "Enter a valid Translator URL.", true); return; }
+        if (!url) return;
+        revision++;
+        try {
+            if (chrome.tabs && typeof chrome.tabs.create === "function") {
+                chrome.tabs.create({ url }, () => {
+                    if (runtimeError()) setStatus("Could not open the Translator tab.", true);
+                });
+            } else {
+                window.open(url, "_blank", "noopener,noreferrer");
+            }
+            setStatus("Opened Translator Web UI in a new tab.");
+        } catch (_) {
+            setStatus("Could not open the Translator tab.", true);
+        }
+    });
+    test.addEventListener("click", () => {
+        const current = currentSettings();
+        if (!current || !current.url) return;
+        const run = ++revision;
+        testing = true;
+        updateButtons();
+        setStatus("Testing Translator API…");
+        const fetcher = typeof window.fetch === "function" ? window.fetch.bind(window) : undefined;
+        void probeTranslator(current.url, fetcher, { token: current.token }).then((result) => {
+            if (run !== revision) return;
+            const version = result.version ? " (v" + result.version + ")" : "";
+            let message = "Connected to Translator Web UI" + version + ".";
+            if (result.legacy) {
+                message = "Connected to Translator Web UI (legacy /api/info).";
+                if (result.modelConfigured === true) message += " Vision endpoint configured.";
+                if (result.modelConfigured === false) message += " Vision endpoint is not configured in the Web UI.";
+            }
+            setStatus(message);
+        }).catch((error) => {
+            if (run === revision) setStatus(error instanceof Error ? error.message : "Translator connection failed.", true);
+        }).then(() => {
+            testing = false;
+            updateButtons();
+        });
+    });
+    updateButtons();
+}
+
 function wireSettings(): void {
+    wireTranslatorSettings();
     // Data root (§7.1): choose / re-grant / back to browser storage.
     wireDataRoot();
     // §9 phase 6: watch auto-refresh — the opt-in checkbox, the worker's

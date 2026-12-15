@@ -115,6 +115,19 @@
         <button id="dataRootClear" type="button" class="secondary" hidden>Back to browser storage</button>
       </div>
       <p class="hint">Imported indexes and cached thumbnails normally live in browser-internal storage, which is wiped whenever the extension folder moves (a new unpacked install gets a new extension ID). A chosen folder on any drive survives that: existing data is copied into <code>library/</code> and <code>thumbs/</code> inside it, and it is used whenever the browser still grants access. The folder is never deleted or modified beyond those two subfolders.</p>
+      <h2 id="translatorHeading">Translator</h2>
+      <p class="hint">Save the separate Translator Web UI URL or API base (the Colab link usually uses port 5002). The Librarian is a separate search-only slot (usually 5005); the KoboldCpp model is usually 5001. Configure the model and optional translation specialist inside the Translator Web UI. Use HTTPS for remote URLs, or HTTP for localhost only.</p>
+      <label for="translatorUrl">Translator URL / API <input id="translatorUrl" name="translatorUrl" type="url" placeholder="Paste the Translator Web UI URL" autocomplete="off" spellcheck="false" aria-describedby="translatorHint translatorStatus"></label>
+      <label for="translatorToken">Translator token (optional) <input id="translatorToken" name="translatorToken" type="password" placeholder="Only if the server was started with --token" autocomplete="off" spellcheck="false" aria-describedby="translatorTokenHint translatorStatus"></label>
+      <p id="translatorHint" class="hint">Open uses the current URL; Save remembers the URL and optional token in this browser only. Test checks <code>/api/extra/version</code> only when clicked. Older servers fall back to <code>/api/info</code> if the fast route is missing.</p>
+      <p id="translatorTokenHint" class="hint">The token is sent only to this Translator URL when testing, never placed in the URL or synced/backed up. Open does not send it; the Web UI prompts separately if needed. Changing the URL clears the token field so it cannot be sent to a different service.</p>
+      <div class="buttons">
+        <button id="translatorSave" type="button">Save settings</button>
+        <button id="translatorOpen" type="button" class="secondary" disabled>Open Translator</button>
+        <button id="translatorTest" type="button" class="secondary" disabled>Test connection</button>
+        <button id="translatorClear" type="button" class="secondary" disabled>Clear</button>
+      </div>
+      <p id="translatorStatus" class="hint" role="status" aria-live="polite">No Translator URL saved.</p>
       <h2>Watches</h2>
       <p class="hint">A watch is a saved tag combination (e.g. vanilla + english) with a one-click refresh: it walks each tag's newest listings on the source's documented API — sequentially, one page at a time, politely rate-limited — and stops at the first title the index already knows, merging only genuinely new titles. New titles carry a NEW badge in Browse until you clear them. Refreshes never run in parallel, and a rate limit stops the refresh with words instead of retrying.</p>
       <label>Source <select id="watchSource"></select></label>
