@@ -487,6 +487,7 @@ module background
         // Preserve the selected source for history and retries. Legacy callers
         // may omit it, in which case explicit gallery metadata is a fallback.
         const jobSite = options && options.site ? options.site : (jsonTmp && jsonTmp.site ? String(jsonTmp.site) : undefined);
+        settings.archiveKey = toGalleryKey(jsonTmp && jsonTmp.id !== undefined ? String(jsonTmp.id) : "", jobSite);
         // The effective output format is resolved ONCE for this job (per-job
         // override -> stored default -> zip) inside the storage read below,
         // and every consumer reads that single value: the Downloader settings,

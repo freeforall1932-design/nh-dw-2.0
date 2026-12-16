@@ -1,6 +1,6 @@
 // Library tab (INDEXER_PLAN.md §5, Phase 1): a full-tab dashboard opened with
-// chrome.tabs.create, same pattern as chapters.html. Five rail sections —
-// Browse (the offline index), Bookmarks, History, Queue, Settings.
+// chrome.tabs.create, same pattern as chapters.html. Six rail sections —
+// Browse (the offline index), Translate, Bookmarks, History, Queue, Settings.
 //
 // Phase 1 scope: shell + Mihon-style rail + index import (§2 format, OPFS
 // storage) + grid/list Browse with tag-chip AND filtering on bundled sample
@@ -48,7 +48,11 @@ import {
     buildFullCatalogEntriesAsync,
     serializeFullCatalog,
 } from "./fullCatalogExport";
-import { normalizeTranslatorToken, normalizeTranslatorUrl, probeTranslator, TRANSLATOR_TOKEN_STORAGE, TRANSLATOR_TOKEN_URL_STORAGE, TRANSLATOR_URL_STORAGE } from "./translatorEndpoint";
+import { normalizeLibrarianToken, normalizeLibrarianUrl, normalizeTranslatorToken, normalizeTranslatorUrl, probeLibrarian, probeTranslator, LIBRARIAN_TOKEN_STORAGE, LIBRARIAN_TOKEN_URL_STORAGE, LIBRARIAN_URL_STORAGE, TRANSLATOR_TOKEN_STORAGE, TRANSLATOR_TOKEN_URL_STORAGE, TRANSLATOR_URL_STORAGE } from "./translatorEndpoint";
+import { downloadTranslationFile, getTranslationStatus, isTerminalTranslation, startLibraryTranslation, startUploadTranslation, supportedTranslationFile, TranslationStatus } from "./translatorJobs";
+import { fetchLibrarianThumbnail, librarianThumbKey, LibrarianItem, searchLibrarian } from "./librarianEndpoint";
+import { chooseVolume, dataRootSupported, forgetVolume, regrantVolume, rememberVolumeObservations, renameVolume, setPrimaryVolume, volumeStates, VolumeState } from "./volumeManager";
+import { cleanDuplicates, DuplicateGroup, moveUniqueAsset, redundantCopies, scanVolumeDuplicates, VolumeAsset } from "./volumeReconcile";
 import { composeGalleryKey, toGalleryKey } from "../utils/siteKeys";
 import { clearVisits, listAllVisits, VisitedEntry } from "../utils/visitedLog";
 import { DOWNLOAD_HISTORY_KEY } from "../utils/downloadHistory";
@@ -56,7 +60,7 @@ import type { BookmarkCandidate } from "../utils/bookmarkQueue";
 import { candidateFromGalleryRow, chunkArray, SEND_CHUNK } from "./sendQueue";
 import { WATCHES_STORAGE, WATCH_AUTO_REFRESH_STORAGE, WATCH_LAST_AUTO_REFRESH_STORAGE, isAutoRefreshDue, Watch, createWatch, sanitizeWatchList } from "./watches";
 import { refreshWatch } from "./watchRefresh";
-import { chooseDataRoot, clearDataRoot, dataRootStatus, DOWNLOAD_TO_ROOT_STORAGE, downloadToRootFlag, regrantDataRoot } from "./dataRoot";
+import { dataRootStatus, DOWNLOAD_TO_ROOT_STORAGE } from "./dataRoot";
 import { DEAD_MARKS_STORAGE, mergeDeadMarks, normalizeDeadMarks, readDeadMarks, writeDeadMarks } from "./deadMarks";
 import { buildMirrorSearchUrl } from "../utils/mirrorFallback";
 import { API_KEY_STORAGE } from "../utils/apiAuth";
@@ -479,6 +483,8 @@ function renderSelectionBar(): void {
     bar.textContent = titles === 0
         ? "Nothing selected."
         : titles.toLocaleString() + " selected — " + pages.toLocaleString() + " pages — " + formatSize(pages) + " at " + avgMbPerPage + " MB/page (rough)";
+    const translate = $("translateSelection") as HTMLButtonElement;
+    translate.disabled = titles === 0;
     const send = $("sendQueue") as HTMLButtonElement;
     send.disabled = sendingQueue || titles === 0;
     send.textContent = sendingQueue ? "Sending…" : "Send to queue";
@@ -876,6 +882,7 @@ function renderSourceList(): void {
         remove.className = "secondary";
         remove.textContent = "Remove";
         remove.addEventListener("click", async () => {
+            if (volumeUiStates.filter((volume) => volume.status === "online").length > 1 && !window.confirm("Remove the " + source.meta.site + " index from all online folders? Offline folders stay untouched.")) return;
             try {
                 await deleteIndexFile(source.meta.site);
             } catch (_) { /* fall through to reload anyway */ }
@@ -898,6 +905,7 @@ async function reloadFromStore(): Promise<void> {
     sources = [];
     let loadProblems = 0;
     for (const item of loaded) {
+        if (item.error) { loadProblems++; continue; }
         try {
             sources.push(buildSourceState(parseIndexText(item.text), false));
         } catch (_) {
@@ -1055,87 +1063,138 @@ async function refreshDestinationToggle(): Promise<void> {
     }
 }
 
+let volumeUiStates: VolumeState[] = [];
+const volumePreviousStatuses = new Map<string, string>();
+let volumeGroups: DuplicateGroup[] = [];
+let volumeAssets: VolumeAsset[] = [];
+let volumeScanBusy = false;
+
+function volumeStateLabel(volume: VolumeState): string {
+    if (volume.status === "offline") return "Unplugged / offline (skipped)";
+    if (volume.status === "needs-grant") return "Needs re-grant";
+    if (volume.status === "denied") return "Access denied";
+    return volume.writable ? "Online" : "Online (read-only)";
+}
+
+function renderVolumeList(): void {
+    const host = $("volumeList"); host.textContent = "";
+    for (const volume of volumeUiStates) {
+        const row = document.createElement("div"); row.className = "volumeRow";
+        const label = document.createElement("span"); label.textContent = volume.label + " — " + volumeStateLabel(volume) + (volume.role === "primary" ? " · Primary" : " · Secondary"); row.appendChild(label);
+        const primary = document.createElement("button"); primary.type = "button"; primary.className = "secondary"; primary.textContent = "Make primary"; primary.disabled = volume.role === "primary";
+        primary.addEventListener("click", () => { void setPrimaryVolume(volume.volumeId).then(() => refreshDataRootStatus()); }); row.appendChild(primary);
+        if (volume.status === "needs-grant" || volume.status === "denied" || (volume.status === "online" && !volume.writable)) {
+            const grant = document.createElement("button"); grant.type = "button"; grant.className = "secondary"; grant.textContent = "Re-grant";
+            grant.addEventListener("click", () => { void regrantVolume(volume.volumeId).then(async (outcome) => { await refreshDataRootStatus(); if (!outcome.ok) $("dataRootStatus").textContent = outcome.error || "Access was not granted."; }).then(() => reloadFromStore()); }); row.appendChild(grant);
+        }
+        const rename = document.createElement("button"); rename.type = "button"; rename.className = "secondary"; rename.textContent = "Rename";
+        rename.addEventListener("click", () => { const label = window.prompt("Label for this folder", volume.label); if (label && label.trim()) void renameVolume(volume.volumeId, label).then(() => refreshDataRootStatus()); }); row.appendChild(rename);
+        const forget = document.createElement("button"); forget.type = "button"; forget.className = "secondary"; forget.textContent = "Forget"; forget.title = "Remove this folder from the registry; files are never deleted";
+        forget.addEventListener("click", () => { if (!window.confirm("Forget " + volume.label + "? The folder and its files stay untouched.")) return; void forgetVolume(volume.volumeId).then(() => refreshDataRootStatus()).then(() => reloadFromStore()); }); row.appendChild(forget);
+        host.appendChild(row);
+    }
+    const select = $("volumeKeepSelect") as HTMLSelectElement; const previous = select.value; select.textContent = "";
+    for (const volume of volumeUiStates.filter((v) => v.status === "online")) { const option = document.createElement("option"); option.value = volume.volumeId; option.textContent = volume.label + (volume.role === "primary" ? " (Primary)" : ""); select.appendChild(option); }
+    if (previous && Array.from(select.options).some((option) => option.value === previous)) select.value = previous;
+    const online = volumeUiStates.filter((v) => v.status === "online").length;
+    ($("volumeReview") as HTMLButtonElement).disabled = online < 2 || volumeScanBusy;
+    updateVolumeMove();
+}
+
+function updateVolumeMove(): void {
+    const target = ($("volumeKeepSelect") as HTMLSelectElement).value;
+    const volume = volumeUiStates.find((candidate) => candidate.volumeId === target);
+    const button = $("volumeMove") as HTMLButtonElement;
+    button.disabled = !volume || !volume.writable;
+    button.title = volume && !volume.writable ? "Select a writable destination to move items." : "Copy and verify before removing source copies.";
+}
+
 async function refreshDataRootStatus(): Promise<void> {
-    const status = $("dataRootStatus");
-    const choose = $("dataRootChoose") as HTMLButtonElement;
-    const regrant = $("dataRootRegrant") as HTMLButtonElement;
-    const clear = $("dataRootClear") as HTMLButtonElement;
-    let outcome: Awaited<ReturnType<typeof dataRootStatus>>;
+    const status = $("dataRootStatus"); const choose = $("dataRootChoose") as HTMLButtonElement;
+    const regrant = $("dataRootRegrant") as HTMLButtonElement; const clear = $("dataRootClear") as HTMLButtonElement;
     try {
-        outcome = await dataRootStatus();
-    } catch (error: any) {
-        status.textContent = "The data-root status could not be read: " + (error && error.message ? error.message : String(error));
-        choose.disabled = true;
-        regrant.hidden = true;
-        clear.hidden = true;
-        void refreshDestinationToggle();
-        return;
-    }
-    choose.disabled = !outcome.supported;
-    regrant.hidden = !(outcome.configured && outcome.permission === "prompt");
-    clear.hidden = !outcome.configured;
+        const states = await volumeStates(); volumeUiStates = states;
+        const prior = (volume: VolumeState) => volumePreviousStatuses.get(volume.volumeId) || volume.lastStatus;
+        const reconnected = states.filter((volume) => volume.status === "online" && (prior(volume) === "offline" || prior(volume) === "needs-grant" || prior(volume) === "denied"));
+        const changed = states.some((volume) => { const old = volumePreviousStatuses.get(volume.volumeId); return !!old && old !== volume.status; });
+        for (const volume of states) volumePreviousStatuses.set(volume.volumeId, volume.status);
+        void rememberVolumeObservations(states).catch(() => undefined);
+        renderVolumeList();
+        choose.disabled = !dataRootSupported();
+        const primary = states.find((volume) => volume.role === "primary") || states[0];
+        regrant.hidden = !(primary && (primary.status === "needs-grant" || primary.status === "denied" || (primary.status === "online" && !primary.writable)));
+        clear.hidden = states.length === 0; clear.textContent = states.length > 1 ? "Forget primary folder" : "Back to browser storage";
+        if (states.length === 0) status.textContent = "Using browser-internal storage. Add a folder on D:, E: or another drive; the first folder copies existing indexes and thumbnails without deleting the originals.";
+        else status.textContent = states.map((volume) => volume.label + ": " + volumeStateLabel(volume) + (volume.role === "primary" ? " (Primary)" : "")).join(" · ");
+        if (reconnected.length) {
+            $("volumeReconnect").hidden = false; $("volumeReconnectText").textContent = reconnected.map((volume) => volume.label).join(", ") + " reconnected — review duplicates before deleting anything.";
+            if (states.filter((volume) => volume.status === "online").length > 1) void reviewVolumes();
+        }
+        if (changed || reconnected.length) await reloadFromStore();
+    } catch (error) { status.textContent = "The data-root status could not be read: " + (error instanceof Error ? error.message : String(error)); }
     void refreshDestinationToggle();
-    if (!outcome.supported) {
-        status.textContent = "This browser has no folder picker (File System Access API) — data stays in browser-internal storage. Chromium only; the Firefox build always uses browser storage.";
-        return;
+}
+
+function formatVolumeBytes(bytes: number): string { if (bytes >= 1024 * 1024 * 1024) return (bytes / (1024 * 1024 * 1024)).toFixed(2) + " GB"; if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + " MB"; return bytes.toLocaleString() + " B"; }
+
+function renderVolumeDuplicates(): void {
+    const host = $("volumeDuplicateList"); host.textContent = "";
+    for (const group of volumeGroups) {
+        const row = document.createElement("div"); row.className = "volumeDuplicate";
+        const title = document.createElement("p"); title.textContent = group.kind + " · " + group.key.replace("\u0000", " / "); row.appendChild(title);
+        for (const copy of group.copies) { const line = document.createElement("p"); line.className = "hint"; const volume = volumeUiStates.find((v) => v.volumeId === copy.volumeId); line.textContent = (volume ? volume.label : copy.volumeId) + ": " + copy.relPath + (copy.range ? " (" + copy.range + ")" : "") + " · " + formatVolumeBytes(copy.bytes); row.appendChild(line); }
+        host.appendChild(row);
     }
-    if (!outcome.configured) {
-        status.textContent = "Using browser-internal storage. Choosing a folder moves imported indexes and cached thumbnails to a real location that survives extension-folder changes (§8.2).";
-        return;
-    }
-    const name = outcome.name ? '"' + outcome.name + '"' : "the chosen folder";
-    if (outcome.usable) {
-        status.textContent = "Using " + name + " — indexes live in its library/ folder, thumbnails in its thumbs/ folder.";
-    } else {
-        status.textContent = name + " is chosen but access needs re-granting — until then browser-internal storage is used and nothing is lost.";
-    }
+    const visible = volumeGroups.length > 0; ($("volumeKeepLabel") as HTMLElement).hidden = !visible; ($("volumeKeep") as HTMLButtonElement).hidden = !visible;
+    ($("volumeMove") as HTMLButtonElement).hidden = volumeUiStates.filter((v) => v.status === "online").length < 2 || !volumeAssets.some((asset) => asset.kind === "archive" || asset.kind === "sample");
+    updateVolumeMove();
+}
+
+async function reviewVolumes(): Promise<void> {
+    if (volumeScanBusy) return; volumeScanBusy = true; renderVolumeList();
+    const status = $("volumeReviewStatus"); status.className = "hint"; status.textContent = "Scanning online folders for duplicates…";
+    try {
+        const result = await scanVolumeDuplicates(); volumeGroups = result.groups; volumeAssets = result.assets; renderVolumeDuplicates();
+        const counts = { archive: 0, slice: 0, sample: 0, thumb: 0 };
+        for (const group of volumeGroups) counts[group.kind]++;
+        const summary = volumeGroups.length ? volumeGroups.length + " duplicate group(s): " + counts.archive + " archives, " + counts.slice + " indexes, " + counts.sample + " sample packs, " + counts.thumb + " thumbnails." : "No duplicate copies found across online folders.";
+        status.textContent = summary + (volumeGroups.length ? " Nothing was deleted." : "");
+        if (!$("volumeReconnect").hidden && volumeGroups.length) $("volumeReconnectText").textContent = $("volumeReconnectText").textContent!.split(" — ")[0] + " — " + summary + " Review before deleting anything.";
+    } catch (error) { status.className = "hint bad"; status.textContent = error instanceof Error ? error.message : "Duplicate scan failed."; }
+    finally { volumeScanBusy = false; renderVolumeList(); }
 }
 
 function wireDataRoot(): void {
     $("dataRootChoose").addEventListener("click", () => {
         void (async () => {
-            const choose = $("dataRootChoose") as HTMLButtonElement;
-            choose.disabled = true;
+            const choose = $("dataRootChoose") as HTMLButtonElement; choose.disabled = true; let message = "";
             try {
-                const outcome = await chooseDataRoot();
-                if (outcome.ok) {
-                    $("dataRootStatus").textContent = "Using \"" + (outcome.name || "the chosen folder") + "\" — copied " +
-                        outcome.migrated!.library + " index file(s) and " + outcome.migrated!.thumbs + " cached thumbnail(s) into it.";
-                    await reloadFromStore();
-                    refreshThumbCacheStatus();
-                    refreshUsage();
-                } else {
-                    $("dataRootStatus").textContent = outcome.error || "the folder was not chosen";
-                }
-            } finally {
-                await refreshDataRootStatus();
-            }
+                const label = ($("volumeLabel") as HTMLInputElement).value.trim(); const outcome = await chooseVolume(label);
+                if (outcome.ok) { message = "Registered " + (outcome.name || "the chosen folder") + " — copied " + (outcome.migrated ? outcome.migrated.library : 0) + " index file(s) and " + (outcome.migrated ? outcome.migrated.thumbs : 0) + " cached thumbnail(s)."; await reloadFromStore(); refreshThumbCacheStatus(); refreshUsage(); }
+                else message = outcome.error || "the folder was not chosen";
+            } finally { await refreshDataRootStatus(); if (message) $("dataRootStatus").textContent = message; }
         })();
     });
-    $("dataRootRegrant").addEventListener("click", () => {
-        void (async () => {
-            const outcome = await regrantDataRoot();
-            if (outcome.ok) {
-                $("dataRootStatus").textContent = "Access re-granted — back to \"" + (outcome.name || "the chosen folder") + "\".";
-                await reloadFromStore();
-                refreshThumbCacheStatus();
-            } else {
-                $("dataRootStatus").textContent = outcome.error || "the grant was not given";
-            }
-            await refreshDataRootStatus();
-        })();
+    $("dataRootRegrant").addEventListener("click", () => { const primary = volumeUiStates.find((v) => v.role === "primary") || volumeUiStates[0]; if (!primary) return; void regrantVolume(primary.volumeId).then(async (outcome) => { await refreshDataRootStatus(); if (!outcome.ok) $("dataRootStatus").textContent = outcome.error || "Access was not granted."; }).then(() => reloadFromStore()); });
+    $("dataRootClear").addEventListener("click", () => { const primary = volumeUiStates.find((v) => v.role === "primary") || volumeUiStates[0]; if (!primary || !window.confirm("Forget " + primary.label + "? The folder and its files stay untouched.")) return; void forgetVolume(primary.volumeId).then(() => refreshDataRootStatus()).then(() => reloadFromStore()); });
+    $("dataRootRescan").addEventListener("click", () => { void refreshDataRootStatus().then(() => reloadFromStore()); });
+    $("volumeKeepSelect").addEventListener("change", updateVolumeMove);
+    $("volumeReview").addEventListener("click", () => { void reviewVolumes(); });
+    $("volumeReconnectReview").addEventListener("click", () => { showRail("settings"); void reviewVolumes(); });
+    $("volumeKeep").addEventListener("click", () => {
+        const id = ($("volumeKeepSelect") as HTMLSelectElement).value; const plan = redundantCopies(volumeGroups, id); if (!id || plan.length === 0) { $("volumeReviewStatus").textContent = "No redundant copies can be removed while keeping this drive."; return; }
+        const label = (volumeUiStates.find((v) => v.volumeId === id) || { label: id }).label;
+        if (!window.confirm("Keep " + label + " and delete " + plan.length + " redundant copy/copies (" + formatVolumeBytes(plan.reduce((sum, row) => sum + row.bytes, 0)) + ") from other online folders? Each surviving copy is verified first.")) return;
+        void cleanDuplicates(volumeGroups, id).then(async (result) => { $("volumeReviewStatus").textContent = "Deleted " + result.deleted + " redundant copy/copies (" + formatVolumeBytes(result.bytes) + "); skipped " + result.skipped + "." + (result.errors.length ? " " + result.errors.join("; ") : ""); await reviewVolumes(); });
     });
-    $("dataRootClear").addEventListener("click", () => {
-        if (!window.confirm("Stop using the chosen folder? The folder and everything in it stays untouched; the library goes back to browser-internal storage.")) return;
-        void (async () => {
-            await clearDataRoot();
-            $("dataRootStatus").textContent = "Back to browser-internal storage. The chosen folder was not modified.";
-            await reloadFromStore();
-            refreshThumbCacheStatus();
-            refreshUsage();
-            await refreshDataRootStatus();
-        })();
+    $("volumeMove").addEventListener("click", () => {
+        const target = ($("volumeKeepSelect") as HTMLSelectElement).value; if (!target) return;
+        const unique = volumeAssets.filter((row) => row.volumeId !== target && (row.kind === "archive" || row.kind === "sample") && !volumeGroups.some((group) => group.kind === row.kind && group.key === row.key && group.copies.some((copy) => copy.volumeId === target)));
+        if (unique.length === 0) { $("volumeReviewStatus").textContent = "No unique archives or sample packs to move to this drive."; return; }
+        if (!window.confirm("Copy and verify " + unique.length + " unique archive/sample item(s) to the selected drive, then remove the source copies? Existing destination files are never overwritten.")) return;
+        void (async () => { let moved = 0; let skipped = 0; const errors: string[] = []; for (const row of unique) { const result = await moveUniqueAsset(row, target); moved += result.deleted; skipped += result.skipped; errors.push(...result.errors); } $("volumeReviewStatus").textContent = "Moved " + moved + " item(s); skipped " + skipped + "." + (errors.length ? " " + errors.join("; ") : ""); await reviewVolumes(); })();
     });
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") void refreshDataRootStatus(); });
 }
 
 async function refreshThumbCacheStatus(): Promise<void> {
@@ -1508,18 +1567,309 @@ async function refreshDeadMarksStatus(): Promise<void> {
     renderResults();
 }
 
+// Manual Translator and Librarian controls live in the Library tab. Network is
+// opt-in: search/start/track/download clicks only; file selection is local.
+
+interface SavedWebUi { url: string; token: string; }
+
+async function readSavedWebUi(slot: "translator" | "librarian"): Promise<SavedWebUi> {
+    const label = slot === "translator" ? "Translator" : "Librarian";
+    const urlKey = slot === "translator" ? TRANSLATOR_URL_STORAGE : LIBRARIAN_URL_STORAGE;
+    const tokenKey = slot === "translator" ? TRANSLATOR_TOKEN_STORAGE : LIBRARIAN_TOKEN_STORAGE;
+    const bindingKey = slot === "translator" ? TRANSLATOR_TOKEN_URL_STORAGE : LIBRARIAN_TOKEN_URL_STORAGE;
+    const normalizeUrl = slot === "translator" ? normalizeTranslatorUrl : normalizeLibrarianUrl;
+    const normalizeToken = slot === "translator" ? normalizeTranslatorToken : normalizeLibrarianToken;
+    const stored = await new Promise<any>((resolve) => {
+        try { chrome.storage.local.get({ [urlKey]: "", [tokenKey]: "", [bindingKey]: "" }, (elems: any) => resolve(elems || {})); }
+        catch (_) { resolve({}); }
+    });
+    const url = normalizeUrl(stored[urlKey]);
+    if (!url) throw new Error("Save a " + label + " URL in Settings first.");
+    const token = normalizeToken(stored[tokenKey]);
+    const binding = token && typeof stored[bindingKey] === "string" ? normalizeUrl(stored[bindingKey]) : "";
+    if (token && binding !== url) throw new Error("The saved token is not bound to this " + label + " URL; re-enter it in Settings.");
+    return { url, token };
+}
+
+function showRail(name: string): void {
+    const button = Array.from(document.querySelectorAll<HTMLButtonElement>("#rail button[data-section]")).find((candidate) => candidate.dataset.section === name);
+    if (button) button.click();
+}
+
+let librarianItems: LibrarianItem[] = [];
+const LIBRARIAN_WINDOW = 60;
+let librarianShown = LIBRARIAN_WINDOW;
+let librarianSearchRevision = 0;
+let librarianBusy = false;
+const librarianSelection = new Map<string, LibrarianItem>();
+let browseTranslationTitles: string[] = [];
+const librarianObjectUrls = new Set<string>();
+const librarianThumbnailUrls = new Map<string, string>();
+const librarianThumbnailFlights = new Map<string, Promise<Blob>>();
+
+function clearLibrarianObjectUrls(): void {
+    for (const url of librarianObjectUrls) { try { URL.revokeObjectURL(url); } catch (_) { /* optional */ } }
+    librarianObjectUrls.clear(); librarianThumbnailUrls.clear(); librarianThumbnailFlights.clear();
+}
+
+function translationKeys(): string[] {
+    const keys = new Set<string>(Array.from(librarianSelection.keys()));
+    const manual = ($("translationKeys") as HTMLTextAreaElement).value.split(/\r?\n/).map((key) => key.trim()).filter(Boolean);
+    for (const key of manual) keys.add(key);
+    return Array.from(keys);
+}
+
+function updateTranslationButtons(): void {
+    const start = $("translationStart") as HTMLButtonElement;
+    const upload = $("translationUpload") as HTMLButtonElement;
+    const track = $("translationTrack") as HTMLButtonElement;
+    const input = $("translationFiles") as HTMLInputElement;
+    const files = input.files ? Array.from(input.files) : [];
+    start.disabled = translationBusy || translationKeys().length === 0;
+    upload.disabled = translationBusy || files.length === 0 || files.some((file) => !supportedTranslationFile(file));
+    track.disabled = translationBusy || !($('translationJobId') as HTMLInputElement).value.trim();
+}
+
+function renderTranslationSelection(): void {
+    const host = $("translationSelectedKeys"); host.textContent = "";
+    for (const [key, item] of Array.from(librarianSelection.entries())) {
+        const button = document.createElement("button"); button.type = "button"; button.className = "secondary";
+        button.textContent = (item.title || key) + " ×"; button.title = "Remove " + key;
+        button.addEventListener("click", () => { librarianSelection.delete(key); for (const box of Array.from(document.querySelectorAll<HTMLInputElement>("#librarianResults input.rowSelect"))) if (box.dataset.key === key) box.checked = false; renderTranslationSelection(); updateTranslationButtons(); });
+        host.appendChild(button);
+    }
+    updateTranslationButtons();
+}
+
+function renderLibrarianResults(preserve: boolean = false): void {
+    const host = $("librarianResults"); host.textContent = ""; if (!preserve) clearLibrarianObjectUrls();
+    for (const item of librarianItems.slice(0, librarianShown)) {
+        const card = document.createElement("div"); card.className = "card";
+        const select = document.createElement("input"); select.type = "checkbox"; select.className = "rowSelect"; select.dataset.key = item.key; select.checked = librarianSelection.has(item.key); select.setAttribute("aria-label", "Select " + item.title);
+        select.addEventListener("change", () => { if (select.checked) librarianSelection.set(item.key, item); else librarianSelection.delete(item.key); renderTranslationSelection(); });
+        card.appendChild(select);
+        const cover = document.createElement("div"); cover.className = "cover coverBox"; cover.textContent = placeholderInitials(item.title);
+        if (librarianThumbKey(item)) {
+            const img = document.createElement("img"); img.loading = "lazy"; img.alt = ""; img.referrerPolicy = "no-referrer";
+            img.addEventListener("load", () => cover.classList.add("coverLoaded"));
+            img.addEventListener("error", () => { img.remove(); cover.textContent = placeholderInitials(item.title); });
+            const revision = librarianSearchRevision; const cacheKey = item.key + "\u0000" + item.thumb;
+            const cached = librarianThumbnailUrls.get(cacheKey);
+            if (cached) img.src = cached;
+            else {
+                let flight = librarianThumbnailFlights.get(cacheKey);
+                if (!flight) { flight = readSavedWebUi("librarian").then((config) => fetchLibrarianThumbnail(config.url, item, config.token, typeof window.fetch === "function" ? window.fetch.bind(window) : undefined)); librarianThumbnailFlights.set(cacheKey, flight); }
+                void flight.then((blob) => {
+                    if (revision !== librarianSearchRevision || typeof URL.createObjectURL !== "function") return;
+                    let url = librarianThumbnailUrls.get(cacheKey);
+                    if (!url) { url = URL.createObjectURL(blob); librarianObjectUrls.add(url); librarianThumbnailUrls.set(cacheKey, url); }
+                    if (img.isConnected) img.src = url;
+                }).catch((error) => { if (revision === librarianSearchRevision && img.isConnected) { img.remove(); const message = error instanceof Error ? error.message : "Thumbnail unavailable."; cover.title = message; cover.setAttribute("aria-label", message); } }).finally(() => { if (librarianThumbnailFlights.get(cacheKey) === flight) librarianThumbnailFlights.delete(cacheKey); });
+            }
+            cover.textContent = ""; cover.appendChild(img); const initials = document.createElement("span"); initials.textContent = placeholderInitials(item.title); initials.setAttribute("aria-hidden", "true"); cover.appendChild(initials);
+        }
+        card.appendChild(cover);
+        const body = document.createElement("div"); body.className = "cardBody"; const title = document.createElement("p"); title.className = "cardTitle"; title.textContent = item.title; body.appendChild(title);
+        const line = document.createElement("p"); line.className = "hint"; line.textContent = item.key + (item.hasTranslation ? " · translated" : ""); body.appendChild(line);
+        if (item.tags.length) { const tags = document.createElement("p"); tags.className = "hint"; tags.textContent = item.tags.slice(0, 6).join(" · "); body.appendChild(tags); }
+        card.appendChild(body); host.appendChild(card);
+    }
+    const more = $("librarianMore") as HTMLButtonElement; more.hidden = librarianItems.length <= librarianShown;
+    more.textContent = "Show " + Math.min(LIBRARIAN_WINDOW, librarianItems.length - librarianShown) + " more results";
+}
+
+async function runLibrarianSearch(query?: string): Promise<void> {
+    if (librarianBusy) return;
+    const revision = ++librarianSearchRevision; librarianBusy = true;
+    const status = $("librarianSearchStatus"); status.className = "hint"; status.textContent = "Searching Librarian…";
+    const button = $("librarianSearchGo") as HTMLButtonElement; button.disabled = true;
+    try {
+        const config = await readSavedWebUi("librarian");
+        await probeLibrarian(config.url, typeof window.fetch === "function" ? window.fetch.bind(window) : undefined, { token: config.token });
+        const q = query === undefined ? ($("librarianSearch") as HTMLInputElement).value.trim() : query.trim();
+        const tag = ($("librarianTag") as HTMLInputElement).value.trim();
+        const result = await searchLibrarian(config.url, { q, tag, token: config.token }, typeof window.fetch === "function" ? window.fetch.bind(window) : undefined);
+        if (revision !== librarianSearchRevision) return;
+        librarianItems = result.items; librarianShown = LIBRARIAN_WINDOW; renderLibrarianResults();
+        status.textContent = result.items.length === 0 ? "No Librarian items matched. Try a shorter title or a tag." : result.items.length.toLocaleString() + " item(s) found" + (result.count > result.items.length ? " of " + result.count.toLocaleString() : "") + (result.items.length > librarianShown ? " · " + librarianShown + " shown" : "") + ". Select a series to translate.";
+    } catch (error) { if (revision === librarianSearchRevision) { status.className = "hint bad"; status.textContent = error instanceof Error ? error.message : "Librarian search failed."; } }
+    finally { if (revision === librarianSearchRevision) { librarianBusy = false; button.disabled = false; } }
+}
+
+let translationBusy = false;
+let translationTimer: number | null = null;
+let translationPolling = false;
+let activeTranslation: { id: string; url: string; token: string } | null = null;
+let translationOutputs: string[] = [];
+let translationFailures = 0;
+
+function setTranslationStatus(message: string, bad: boolean = false): void { const line = $("translationStatus"); line.textContent = message; line.className = bad ? "hint bad" : "hint"; }
+
+function stopTranslationPolling(): void {
+    if (translationTimer !== null) { window.clearTimeout(translationTimer); translationTimer = null; }
+}
+
+function rememberTranslationJob(id: string, url: string): void {
+    try { chrome.storage.local.set({ libraryTranslationJobId: id, libraryTranslationJobUrl: url }, () => { /* metadata only */ }); } catch (_) { /* session-only */ }
+}
+
+function saveTranslationBlob(name: string, blob: Blob): void {
+    if (typeof URL.createObjectURL !== "function") throw new Error("This browser cannot save the downloaded result.");
+    const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = name; link.style.display = "none"; document.body.appendChild(link); link.click(); link.remove();
+    window.setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) { /* already released */ } }, 30000);
+}
+
+async function downloadOutput(name: string, button?: HTMLButtonElement): Promise<void> {
+    const job = activeTranslation; if (!job) return;
+    if (button) button.disabled = true;
+    try {
+        const result = await downloadTranslationFile(job.url, job.id, name, job.token, typeof window.fetch === "function" ? window.fetch.bind(window) : undefined);
+        saveTranslationBlob(result.name, result.blob);
+    } catch (error) { setTranslationStatus(error instanceof Error ? error.message : "The output could not be downloaded.", true); }
+    finally { if (button) button.disabled = false; }
+}
+
+function renderTranslationStatus(status: TranslationStatus): void {
+    const host = $("translationResults"); host.textContent = ""; translationOutputs = [];
+    const progress = $("translationProgress") as HTMLProgressElement; progress.hidden = false;
+    const completed = status.files.filter((file) => file.state === "done" || file.state === "error").length;
+    if (status.files.length === 0 && !isTerminalTranslation(status.state)) { progress.removeAttribute("value"); progress.max = 1; }
+    else { progress.max = Math.max(1, status.files.length); progress.value = status.files.length ? completed : (isTerminalTranslation(status.state) ? 1 : 0); }
+    const pages = status.files.reduce((sum, file) => sum + file.pages, 0); const segments = status.files.reduce((sum, file) => sum + file.segments, 0);
+    const label = status.state === "done-errors" ? "Finished with errors" : status.state === "done" ? "Finished" : status.state === "error" ? "Failed" : status.state === "running" ? "Running" : "Queued";
+    const detail = status.files.length ? " · " + completed + "/" + status.files.length + " files · " + pages + " pages · " + segments + " segments" : " · waiting for files";
+    setTranslationStatus(label + detail + (status.id ? " · job " + status.id : ""), status.state === "error" || status.state === "done-errors");
+    for (const file of status.files) {
+        const row = document.createElement("div"); row.className = "translationOutput";
+        const name = document.createElement("span"); name.textContent = file.name + " — " + file.state + (file.error ? ": " + file.error : ""); row.appendChild(name);
+        for (const output of file.outputs) {
+            if (translationOutputs.indexOf(output) === -1) translationOutputs.push(output);
+            const button = document.createElement("button"); button.type = "button"; button.className = "secondary"; button.textContent = "Download " + output; button.addEventListener("click", () => { void downloadOutput(output, button); }); row.appendChild(button);
+        }
+        host.appendChild(row);
+    }
+    const all = $("translationDownloadAll") as HTMLButtonElement; all.hidden = translationOutputs.length === 0;
+    const details = $("translationLogDetails") as HTMLDetailsElement; details.hidden = status.log.length === 0; $("translationLog").textContent = status.log.join("\n");
+    if (status.state === "error" && status.log.length) setTranslationStatus("Failed: " + status.log[status.log.length - 1], true);
+}
+
+async function pollTranslation(): Promise<void> {
+    const job = activeTranslation; if (!job || translationPolling) return;
+    translationPolling = true;
+    try {
+        const status = await getTranslationStatus(job.url, job.id, job.token, typeof window.fetch === "function" ? window.fetch.bind(window) : undefined);
+        if (activeTranslation !== job) return;
+        translationFailures = 0; renderTranslationStatus(status);
+        if (isTerminalTranslation(status.state)) { stopTranslationPolling(); return; }
+        translationTimer = window.setTimeout(() => { void pollTranslation(); }, 1500);
+    } catch (error) {
+        if (activeTranslation !== job) return;
+        translationFailures++;
+        setTranslationStatus((error instanceof Error ? error.message : "Job status is unavailable.") + " Click Refresh status to retry.", true);
+        if (translationFailures < 3) translationTimer = window.setTimeout(() => { void pollTranslation(); }, 3000);
+    } finally { translationPolling = false; }
+}
+
+function beginTranslation(id: string, config: SavedWebUi): void {
+    stopTranslationPolling(); activeTranslation = { id, url: config.url, token: config.token }; translationFailures = 0; translationOutputs = [];
+    ($("translationJobId") as HTMLInputElement).value = id; ($("translationRefresh") as HTMLButtonElement).hidden = false;
+    $("translationResults").textContent = ""; ($("translationDownloadAll") as HTMLButtonElement).hidden = true;
+    setTranslationStatus("Queued · job " + id); rememberTranslationJob(id, config.url); updateTranslationButtons(); void pollTranslation();
+}
+
+async function startTranslation(upload: boolean): Promise<void> {
+    if (translationBusy) return;
+    const keys = translationKeys(); const input = $("translationFiles") as HTMLInputElement; const files = input.files ? Array.from(input.files) : [];
+    if (!upload && keys.length === 0) { setTranslationStatus("Select a Librarian series or enter an exact key first.", true); return; }
+    if (upload && files.length === 0) { setTranslationStatus("Choose images or PDFs before uploading.", true); return; }
+    translationBusy = true; updateTranslationButtons(); setTranslationStatus(upload ? "Uploading selected files…" : "Starting translation job…");
+    try {
+        const config = await readSavedWebUi("translator");
+        await probeTranslator(config.url, typeof window.fetch === "function" ? window.fetch.bind(window) : undefined, { token: config.token });
+        const to = ($("translationTo") as HTMLInputElement).value.trim() || "en";
+        const render = ($("translationRender") as HTMLInputElement).checked;
+        const fetcher = typeof window.fetch === "function" ? window.fetch.bind(window) : undefined;
+        const id = upload ? await startUploadTranslation(config.url, { files, to, render, token: config.token }, fetcher)
+            : await startLibraryTranslation(config.url, { keys, to, render, scope: ($("translationScope") as HTMLSelectElement).value === "full" ? "full" : "cover", token: config.token }, fetcher);
+        beginTranslation(id, config);
+    } catch (error) { setTranslationStatus(error instanceof Error ? error.message : "Translation could not start.", true); }
+    finally { translationBusy = false; updateTranslationButtons(); }
+}
+
+function openBrowseTranslation(): void {
+    const titles: string[] = [];
+    for (const source of sources) for (const row of source.rows) if (selection.has(rowKey(source, row)) && titles.indexOf(row[ROW.TITLE]) === -1) titles.push(row[ROW.TITLE]);
+    browseTranslationTitles = titles.slice(0, 10);
+    const hint = $("translationBrowseHint"); hint.hidden = titles.length === 0; hint.textContent = titles.length ? "Selected from Browse: " + titles.slice(0, 10).join(" · ") + ". Local IDs are not assumed to be Librarian keys; find exact matches or upload local pages." : "";
+    ($("translationFindBrowse") as HTMLButtonElement).hidden = titles.length === 0;
+    showRail("translate");
+}
+
+async function findBrowseTitles(): Promise<void> {
+    if (librarianBusy || browseTranslationTitles.length === 0) return;
+    librarianBusy = true; const revision = ++librarianSearchRevision; const status = $("librarianSearchStatus"); status.textContent = "Finding selected Browse titles in Librarian…";
+    try {
+        const config = await readSavedWebUi("librarian"); await probeLibrarian(config.url, typeof window.fetch === "function" ? window.fetch.bind(window) : undefined, { token: config.token }); const found = new Map<string, LibrarianItem>();
+        for (const title of browseTranslationTitles) {
+            const result = await searchLibrarian(config.url, { q: title, token: config.token }, typeof window.fetch === "function" ? window.fetch.bind(window) : undefined);
+            for (const item of result.items) if (item.title.toLowerCase() === title.toLowerCase()) found.set(item.key, item);
+        }
+        if (revision !== librarianSearchRevision) return;
+        librarianItems = Array.from(found.values()); librarianShown = LIBRARIAN_WINDOW; renderLibrarianResults();
+        status.textContent = found.size ? found.size + " exact match(es). Select the series to translate." : "No exact Librarian matches. Search a shorter title or paste exact keys.";
+    } catch (error) { if (revision === librarianSearchRevision) { status.className = "hint bad"; status.textContent = error instanceof Error ? error.message : "Librarian lookup failed."; } }
+    finally { if (revision === librarianSearchRevision) librarianBusy = false; }
+}
+
+function wireTranslation(): void {
+    $("librarianSearchGo").addEventListener("click", () => { void runLibrarianSearch(); });
+    $("librarianMore").addEventListener("click", () => { librarianShown += LIBRARIAN_WINDOW; renderLibrarianResults(true); });
+    $("librarianSearch").addEventListener("keydown", (event) => { if ((event as KeyboardEvent).key === "Enter") { event.preventDefault(); void runLibrarianSearch(); } });
+    $("translationKeys").addEventListener("input", updateTranslationButtons);
+    $("translationFiles").addEventListener("change", () => {
+        const input = $("translationFiles") as HTMLInputElement; const files = input.files ? Array.from(input.files) : [];
+        $("translationFilesHint").textContent = files.length ? files.length + " file(s) selected: " + files.map((file) => file.name).join(", ") + ". Nothing was uploaded; click Upload & translate to send them." : "Choosing files only previews them. Nothing is uploaded automatically.";
+        if (files.some((file) => !supportedTranslationFile(file))) $("translationFilesHint").textContent += " Choose images or PDFs only.";
+        updateTranslationButtons();
+    });
+    $("translationStart").addEventListener("click", () => { void startTranslation(false); });
+    $("translationUpload").addEventListener("click", () => { void startTranslation(true); });
+    $("translationJobId").addEventListener("input", updateTranslationButtons);
+    $("translationTrack").addEventListener("click", () => {
+        const id = ($("translationJobId") as HTMLInputElement).value.trim(); if (!id) return;
+        void readSavedWebUi("translator").then(async (config) => { await probeTranslator(config.url, typeof window.fetch === "function" ? window.fetch.bind(window) : undefined, { token: config.token }); beginTranslation(id, config); }).catch((error) => setTranslationStatus(error instanceof Error ? error.message : "Could not track the job.", true));
+    });
+    $("translationRefresh").addEventListener("click", () => { stopTranslationPolling(); void pollTranslation(); });
+    $("translationDownloadAll").addEventListener("click", () => { void (async () => { for (const name of translationOutputs.slice()) await downloadOutput(name); })(); });
+    $("translationFindBrowse").addEventListener("click", () => { void findBrowseTitles(); });
+    $("translateSelection").addEventListener("click", openBrowseTranslation);
+    try { chrome.storage.local.get({ libraryTranslationJobId: "", libraryTranslationJobUrl: "", [TRANSLATOR_URL_STORAGE]: "" }, (elems: any) => {
+        if (elems && elems.libraryTranslationJobId && elems.libraryTranslationJobUrl && elems[TRANSLATOR_URL_STORAGE] === elems.libraryTranslationJobUrl) { ($("translationJobId") as HTMLInputElement).value = String(elems.libraryTranslationJobId); updateTranslationButtons(); }
+    }); } catch (_) { /* session-only */ }
+    updateTranslationButtons();
+}
+
+
 // ------------------------------------------------------------- settings
 
-function wireTranslatorSettings(): void {
-    const input = $("translatorUrl") as HTMLInputElement;
-    const tokenInput = $("translatorToken") as HTMLInputElement;
-    const save = $("translatorSave") as HTMLButtonElement;
-    const open = $("translatorOpen") as HTMLButtonElement;
-    const test = $("translatorTest") as HTMLButtonElement;
-    const clear = $("translatorClear") as HTMLButtonElement;
-    const status = $("translatorStatus");
+function wireWebUiSettings(slot: "translator" | "librarian"): void {
+    const label = slot === "translator" ? "Translator" : "Librarian";
+    const urlKey = slot === "translator" ? TRANSLATOR_URL_STORAGE : LIBRARIAN_URL_STORAGE;
+    const tokenKey = slot === "translator" ? TRANSLATOR_TOKEN_STORAGE : LIBRARIAN_TOKEN_STORAGE;
+    const bindingKey = slot === "translator" ? TRANSLATOR_TOKEN_URL_STORAGE : LIBRARIAN_TOKEN_URL_STORAGE;
+    const normalizeUrl = slot === "translator" ? normalizeTranslatorUrl : normalizeLibrarianUrl;
+    const normalizeToken = slot === "translator" ? normalizeTranslatorToken : normalizeLibrarianToken;
+    const probe = slot === "translator" ? probeTranslator : probeLibrarian;
+    const input = $(slot + "Url") as HTMLInputElement;
+    const tokenInput = $(slot + "Token") as HTMLInputElement;
+    const save = $(slot + "Save") as HTMLButtonElement;
+    const open = $(slot + "Open") as HTMLButtonElement;
+    const test = $(slot + "Test") as HTMLButtonElement;
+    const clear = $(slot + "Clear") as HTMLButtonElement;
+    const status = $(slot + "Status");
     let savedUrl = "";
     let savedToken = "";
+    let tokenUrl = "";
     let storedPresent = false;
     let testing = false;
     let revision = 0;
@@ -1540,80 +1890,99 @@ function wireTranslatorSettings(): void {
     }
     function currentSettings(): { url: string; token: string } | null {
         try {
-            return { url: normalizeTranslatorUrl(input.value), token: normalizeTranslatorToken(tokenInput.value) };
+            return { url: normalizeUrl(input.value), token: normalizeToken(tokenInput.value) };
         } catch (error) {
-            setStatus(error instanceof Error ? error.message : "Enter valid Translator settings.", true);
+            setStatus(error instanceof Error ? error.message : "Enter valid " + label + " settings.", true);
             return null;
         }
     }
     function savedStatus(): string {
-        if (!savedUrl && !savedToken) return "No Translator URL saved.";
-        return savedToken ? "Translator URL and token saved locally." : "Translator URL saved.";
+        if (!savedUrl && !savedToken) return "No " + label + " URL saved.";
+        return savedToken ? label + " URL and token saved locally." : label + " URL saved.";
     }
     function persist(url: string, token: string): void {
         try {
             chrome.storage.local.set({
-                [TRANSLATOR_URL_STORAGE]: url,
-                [TRANSLATOR_TOKEN_STORAGE]: token,
-                [TRANSLATOR_TOKEN_URL_STORAGE]: token ? url : "",
+                [urlKey]: url,
+                [tokenKey]: token,
+                [bindingKey]: token ? url : "",
             }, () => {
                 if (runtimeError()) {
-                    setStatus("Could not save Translator settings in this browser.", true);
+                    setStatus("Could not save " + label + " settings in this browser.", true);
                     return;
                 }
+                settingsChanged(url, token);
                 savedUrl = url;
                 savedToken = token;
+                tokenUrl = token ? url : "";
                 storedPresent = !!url || !!token;
                 input.value = url;
                 tokenInput.value = token;
                 updateButtons();
-                setStatus(url ? (token ? "Translator URL and token saved locally." : "Translator URL saved.") : "Translator URL and token cleared.");
+                setStatus(url ? (token ? label + " URL and token saved locally." : label + " URL saved.") : label + " URL and token cleared.");
             });
         } catch (_) {
-            setStatus("Could not save Translator settings in this browser.", true);
+            setStatus("Could not save " + label + " settings in this browser.", true);
         }
     }
+    function clearLibrarianSelection(): void {
+        if (slot !== "librarian") return;
+        librarianSearchRevision++; librarianBusy = false; librarianItems = []; librarianShown = LIBRARIAN_WINDOW; librarianSelection.clear(); clearLibrarianObjectUrls();
+        $("librarianResults").textContent = ""; ($("librarianMore") as HTMLButtonElement).hidden = true; $("librarianSearchStatus").textContent = "Librarian URL changed; search again for this service.";
+        ($("librarianSearchGo") as HTMLButtonElement).disabled = false; renderTranslationSelection();
+    }
+    function settingsChanged(url: string, token: string): void {
+        if (slot === "librarian") { if (savedUrl && savedUrl !== url) clearLibrarianSelection(); return; }
+        if (!activeTranslation) return;
+        if (savedUrl && savedUrl !== url) {
+            stopTranslationPolling(); activeTranslation = null; translationOutputs = [];
+            $("translationResults").textContent = ""; ($("translationDownloadAll") as HTMLButtonElement).hidden = true;
+            ($("translationRefresh") as HTMLButtonElement).hidden = true; setTranslationStatus("Translator URL changed; track the job again only if it belongs to this service.");
+        } else if (savedToken !== token) activeTranslation.token = token;
+    }
     function readStored(elems: any): void {
-        const rawUrl = elems && elems[TRANSLATOR_URL_STORAGE];
-        const rawToken = elems && elems[TRANSLATOR_TOKEN_STORAGE];
-        const rawBinding = elems && elems[TRANSLATOR_TOKEN_URL_STORAGE];
+        const rawUrl = elems && elems[urlKey];
+        const rawToken = elems && elems[tokenKey];
+        const rawBinding = elems && elems[bindingKey];
         storedPresent = (typeof rawUrl === "string" && !!rawUrl.trim()) || (typeof rawToken === "string" && !!rawToken.trim()) || (typeof rawBinding === "string" && !!rawBinding.trim());
         let nextUrl = "";
         let nextToken = "";
         let issue = "";
-        try { nextUrl = normalizeTranslatorUrl(rawUrl); }
-        catch (_) { issue = "The saved Translator URL is invalid; clear it or enter a new one."; }
+        try { nextUrl = normalizeUrl(rawUrl); }
+        catch (_) { issue = "The saved " + label + " URL is invalid; clear it or enter a new one."; }
         try {
-            const token = normalizeTranslatorToken(rawToken);
-            const binding = typeof rawBinding === "string" ? normalizeTranslatorUrl(rawBinding) : "";
+            const token = normalizeToken(rawToken);
+            const binding = typeof rawBinding === "string" ? normalizeUrl(rawBinding) : "";
             if (token && nextUrl && binding === nextUrl) nextToken = token;
-            else if (token && nextUrl) issue = "The saved token is not bound to this Translator URL; re-enter it for this URL.";
-        } catch (_) { issue = "The saved Translator token is invalid; clear it or enter a new one."; }
+            else if (token && nextUrl) issue = "The saved token is not bound to this " + label + " URL; re-enter it for this URL.";
+        } catch (_) { issue = "The saved " + label + " token is invalid; clear it or enter a new one."; }
         if (!input.value.trim() || input.value.trim() === savedUrl) input.value = nextUrl;
         if (!tokenInput.value.trim() || tokenInput.value.trim() === savedToken) tokenInput.value = nextToken;
+        settingsChanged(nextUrl, nextToken);
         savedUrl = nextUrl;
         savedToken = nextToken;
+        tokenUrl = nextToken ? nextUrl : "";
         if (issue) setStatus(issue, true);
         else if (savedUrl) setStatus(savedStatus());
-        else setStatus("No Translator URL saved.");
+        else setStatus("No " + label + " URL saved.");
         updateButtons();
     }
 
     try {
-        chrome.storage.local.get({ [TRANSLATOR_URL_STORAGE]: "", [TRANSLATOR_TOKEN_STORAGE]: "", [TRANSLATOR_TOKEN_URL_STORAGE]: "" }, (elems: any) => {
-            if (runtimeError()) { setStatus("Could not read saved Translator settings.", true); return; }
+        chrome.storage.local.get({ [urlKey]: "", [tokenKey]: "", [bindingKey]: "" }, (elems: any) => {
+            if (runtimeError()) { setStatus("Could not read saved " + label + " settings.", true); return; }
             readStored(elems);
         });
     } catch (_) { /* the user can still enter settings for this session */ }
     try {
         chrome.storage.onChanged.addListener((changes: any, area: string) => {
-            if (area !== "local" || !changes || (!changes[TRANSLATOR_URL_STORAGE] && !changes[TRANSLATOR_TOKEN_STORAGE] && !changes[TRANSLATOR_TOKEN_URL_STORAGE])) return;
+            if (area !== "local" || !changes || (!changes[urlKey] && !changes[tokenKey] && !changes[bindingKey])) return;
             const elems: any = {
-                [TRANSLATOR_URL_STORAGE]: savedUrl,
-                [TRANSLATOR_TOKEN_STORAGE]: savedToken,
-                [TRANSLATOR_TOKEN_URL_STORAGE]: savedToken ? savedUrl : "",
+                [urlKey]: savedUrl,
+                [tokenKey]: savedToken,
+                [bindingKey]: savedToken ? savedUrl : "",
             };
-            for (const key of [TRANSLATOR_URL_STORAGE, TRANSLATOR_TOKEN_STORAGE, TRANSLATOR_TOKEN_URL_STORAGE]) {
+            for (const key of [urlKey, tokenKey, bindingKey]) {
                 if (changes[key]) elems[key] = changes[key].newValue;
             }
             readStored(elems);
@@ -1623,24 +1992,28 @@ function wireTranslatorSettings(): void {
     input.addEventListener("input", () => {
         revision++;
         try {
-            const next = normalizeTranslatorUrl(input.value);
-            if (savedUrl && next && next !== savedUrl && tokenInput.value.trim()) {
-                tokenInput.value = "";
-                setStatus("URL changed; re-enter the token for this Translator.");
+            const next = normalizeUrl(input.value);
+            if ((tokenUrl || savedUrl) && next !== (tokenUrl || savedUrl) && tokenInput.value.trim()) {
+                tokenInput.value = ""; tokenUrl = "";
+                setStatus("URL changed; re-enter the token for this " + label + ".");
             } else if (input.value.trim() === savedUrl && tokenInput.value.trim() === savedToken) setStatus(savedStatus());
-            else setStatus("Unsaved Translator settings.");
-        } catch (_) { setStatus("Unsaved Translator settings."); }
+            else setStatus("Unsaved " + label + " settings.");
+        } catch (_) {
+            if (tokenInput.value.trim()) { tokenInput.value = ""; tokenUrl = ""; }
+            setStatus("Unsaved " + label + " settings.");
+        }
         updateButtons();
     });
     tokenInput.addEventListener("input", () => {
         revision++;
+        try { tokenUrl = normalizeUrl(input.value); } catch (_) { tokenUrl = ""; }
         updateButtons();
-        setStatus(input.value.trim() === savedUrl && tokenInput.value.trim() === savedToken ? savedStatus() : "Unsaved Translator settings.");
+        setStatus(input.value.trim() === savedUrl && tokenInput.value.trim() === savedToken ? savedStatus() : "Unsaved " + label + " settings.");
     });
     save.addEventListener("click", () => {
         const current = currentSettings();
         if (!current) return;
-        if (!current.url && current.token) { setStatus("Enter a Translator URL before saving a token.", true); return; }
+        if (!current.url && current.token) { setStatus("Enter a " + label + " URL before saving a token.", true); return; }
         revision++;
         persist(current.url, current.token);
     });
@@ -1648,25 +2021,26 @@ function wireTranslatorSettings(): void {
         revision++;
         input.value = "";
         tokenInput.value = "";
+        tokenUrl = "";
         persist("", "");
     });
     open.addEventListener("click", () => {
         let url = "";
-        try { url = normalizeTranslatorUrl(input.value); }
-        catch (error) { setStatus(error instanceof Error ? error.message : "Enter a valid Translator URL.", true); return; }
+        try { url = normalizeUrl(input.value); }
+        catch (error) { setStatus(error instanceof Error ? error.message : "Enter a valid " + label + " URL.", true); return; }
         if (!url) return;
         revision++;
         try {
             if (chrome.tabs && typeof chrome.tabs.create === "function") {
                 chrome.tabs.create({ url }, () => {
-                    if (runtimeError()) setStatus("Could not open the Translator tab.", true);
+                    if (runtimeError()) setStatus("Could not open the " + label + " tab.", true);
                 });
             } else {
                 window.open(url, "_blank", "noopener,noreferrer");
             }
-            setStatus("Opened Translator Web UI in a new tab.");
+            setStatus("Opened " + label + " Web UI in a new tab.");
         } catch (_) {
-            setStatus("Could not open the Translator tab.", true);
+            setStatus("Could not open the " + label + " tab.", true);
         }
     });
     test.addEventListener("click", () => {
@@ -1675,20 +2049,20 @@ function wireTranslatorSettings(): void {
         const run = ++revision;
         testing = true;
         updateButtons();
-        setStatus("Testing Translator API…");
+        setStatus("Testing " + label + " API…");
         const fetcher = typeof window.fetch === "function" ? window.fetch.bind(window) : undefined;
-        void probeTranslator(current.url, fetcher, { token: current.token }).then((result) => {
+        void probe(current.url, fetcher, { token: current.token }).then((result) => {
             if (run !== revision) return;
             const version = result.version ? " (v" + result.version + ")" : "";
-            let message = "Connected to Translator Web UI" + version + ".";
+            let message = "Connected to " + label + " Web UI" + version + ".";
             if (result.legacy) {
-                message = "Connected to Translator Web UI (legacy /api/info).";
+                message = "Connected to " + label + " Web UI (legacy /api/info).";
                 if (result.modelConfigured === true) message += " Vision endpoint configured.";
                 if (result.modelConfigured === false) message += " Vision endpoint is not configured in the Web UI.";
             }
             setStatus(message);
         }).catch((error) => {
-            if (run === revision) setStatus(error instanceof Error ? error.message : "Translator connection failed.", true);
+            if (run === revision) setStatus(error instanceof Error ? error.message : label + " connection failed.", true);
         }).then(() => {
             testing = false;
             updateButtons();
@@ -1698,7 +2072,8 @@ function wireTranslatorSettings(): void {
 }
 
 function wireSettings(): void {
-    wireTranslatorSettings();
+    wireWebUiSettings("translator");
+    wireWebUiSettings("librarian");
     // Data root (§7.1): choose / re-grant / back to browser storage.
     wireDataRoot();
     // §9 phase 6: watch auto-refresh — the opt-in checkbox, the worker's
@@ -1826,7 +2201,9 @@ function boot(): void {
     wireTheme();
     wireRail();
     wireBrowse();
+    wireTranslation();
     wireSettings();
+    void refreshDataRootStatus();
     // Phase 5 (§4): the queue manager, the bookmarks grid and the backups
     // section, plus the shared queue state they all render from.
     wireQueue();

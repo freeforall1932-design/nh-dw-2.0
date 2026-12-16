@@ -318,6 +318,7 @@ describe('runBatchDownload', () => {
         assert.strictEqual(summary.failedKinds.metadata, 1);
         assert.strictEqual(host.downloads.length, 1);
         assert.strictEqual(host.downloads[0].json.title.pretty, 'Good');
+        assert.strictEqual(host.downloads[0].gallerySettings.archiveKey, 'nhentai:1');
     });
 
     it('merged ignore id-suffixes the second title instead of dropping it', async () => {
@@ -337,6 +338,8 @@ describe('runBatchDownload', () => {
         assert.strictEqual(host.downloads.length, 2);
         assert.strictEqual(host.downloads[0].path, 'Test');
         assert.strictEqual(host.downloads[1].path, 'Test_(22)');
+        assert.strictEqual(host.downloads[0].gallerySettings.archiveKey, undefined, 'a shared archive is recorded only when saved');
+        assert.strictEqual(host.downloads[1].gallerySettings.archiveKey, 'batch:nhentai:11,nhentai:22');
         const summary = host.messages.find((m) => m.action === 'batchSummary');
         assert.strictEqual(summary.succeeded, 2);
         assert.strictEqual(summary.skipped, 0);

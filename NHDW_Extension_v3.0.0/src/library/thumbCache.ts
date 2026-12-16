@@ -1,5 +1,5 @@
 // Thumbnail cache glue (INDEXER_PLAN.md §8.8, phase 3b): thumbs the user has
-// browsed are kept in OPFS so covers come back instantly and survive
+// browsed are kept in the primary writable volume (or OPFS fallback) so covers come back instantly and survive
 // offline, under an LRU cap (Settings, default 2 GB, 0 disables).
 //
 // Fetch path and the dynamic CDN-host grant: the cache fetches from the
@@ -10,7 +10,7 @@
 // fails harmless and the cover keeps rendering live from its remote URL
 // exactly as before. Nothing here bypasses anything.
 //
-// Storage: OPFS directory "thumbs/<sha256-hex>" plus a ledger in the shared
+// Storage: primary writable volume (or OPFS fallback), "thumbs/<sha256-hex>", plus a ledger in the shared
 // library IndexedDB (libraryDb.ts, store "thumbs"). The ledger is the LRU
 // bookkeeping (size + lastAccess per key); a ledger row whose OPFS file has
 // vanished is treated as a miss and cleaned up.
@@ -26,7 +26,7 @@ import {
     THUMB_MODE_STORAGE,
     thumbKeyFor,
 } from "./thumbLru";
-import { DATA_ROOT_THUMBS_DIR, resolveRootDir } from "./dataRoot";
+import { DATA_ROOT_THUMBS_DIR, volumeReadDirectories, volumeStates, volumeWriteDirectory } from "./volumeManager";
 import { THUMBS_STORE_NAME, idbRequestToPromise, openLibraryDb } from "../utils/libraryDb";
 
 const THUMB_DIR = "thumbs";
@@ -60,12 +60,11 @@ function storageRoot(): FileSystemDirectoryHandle {
     return navAny.storage.getDirectory();
 }
 
-async function thumbDirectory(): Promise<FileSystemDirectoryHandle> {
-    // §7.1: the chosen data root first (<root>/thumbs), OPFS fallback.
-    const root = await resolveRootDir(DATA_ROOT_THUMBS_DIR);
-    if (root) return root;
+async function thumbDirectory(): Promise<{ dir: FileSystemDirectoryHandle; volumeId: string }> {
+    const chosen = await volumeWriteDirectory(DATA_ROOT_THUMBS_DIR);
+    if (chosen) return { dir: chosen.dir, volumeId: chosen.volumeId };
     const opfs = await storageRoot();
-    return opfs.getDirectoryHandle(THUMB_DIR, { create: true });
+    return { dir: await opfs.getDirectoryHandle(THUMB_DIR, { create: true }), volumeId: "opfs" };
 }
 
 /** The configured cap in bytes; 0 disables the cache. */
@@ -93,14 +92,14 @@ export function setThumbCapMb(mb: number): void {
 
 // ------------------------------------------------------------- ledger
 
-type LedgerRow = ThumbLedgerEntry;
+type LedgerRow = ThumbLedgerEntry & { volumeId?: string };
 
-async function ledgerAll(): Promise<ThumbLedger> {
+async function ledgerAll(): Promise<Map<string, LedgerRow>> {
     const db = await openLibraryDb();
     try {
         const tx = db.transaction(THUMBS_STORE_NAME, "readonly");
         const rows = await idbRequestToPromise(tx.objectStore(THUMBS_STORE_NAME).getAll() as IDBRequest<LedgerRow[]>);
-        const ledger: ThumbLedger = new Map();
+        const ledger = new Map<string, LedgerRow>();
         for (const row of rows) {
             if (row && typeof row.key === "string") ledger.set(row.key, row);
         }
@@ -137,10 +136,8 @@ async function ledgerDelete(keys: string[]): Promise<void> {
 }
 
 async function deleteThumbFile(key: string): Promise<void> {
-    try {
-        const dir = await thumbDirectory();
-        await dir.removeEntry(key);
-    } catch (_) { /* already gone */ }
+    const dirs = await volumeReadDirectories(DATA_ROOT_THUMBS_DIR);
+    for (const entry of dirs) { try { await entry.dir.removeEntry(key); } catch (_) { /* absent */ } }
 }
 
 // ------------------------------------------------------------- public API
@@ -160,21 +157,27 @@ export async function resolveCachedThumb(url: string): Promise<string | null> {
     } catch (_) {
         return null;
     }
-    const ledger = await ledgerAll();
+    const ledger = await ledgerAll().catch(() => new Map<string, LedgerRow>());
     const row = ledger.get(key);
-    if (!row) return null;
-    try {
-        const dir = await thumbDirectory();
-        const handle = await dir.getFileHandle(key);
-        const file = await handle.getFile();
-        const objectUrl = URL.createObjectURL(file);
-        await ledgerPut({ key, size: row.size, lastAccess: Date.now() });
-        return objectUrl;
-    } catch (_) {
-        // Ledger row without a file: clean the row, report the miss.
-        await ledgerDelete([key]);
-        return null;
+    const dirs = await volumeReadDirectories(DATA_ROOT_THUMBS_DIR);
+    if (row && row.volumeId) dirs.sort((a, b) => (a.volumeId === row.volumeId ? -1 : b.volumeId === row.volumeId ? 1 : 0));
+    for (const entry of dirs) {
+        try {
+            const file = await (await entry.dir.getFileHandle(key)).getFile();
+            if (!file || file.size <= 0) continue;
+            const objectUrl = URL.createObjectURL(file);
+            const next: LedgerRow = { key, size: file.size, lastAccess: Date.now() };
+            if (entry.volumeId !== "opfs") next.volumeId = entry.volumeId;
+            await ledgerPut(next).catch(() => undefined);
+            return objectUrl;
+        } catch (_) { /* next volume */ }
     }
+    if (row && row.volumeId) {
+        const states = await volumeStates();
+        if (states.some((volume) => volume.volumeId === row.volumeId && volume.status !== "online")) return null;
+    }
+    if (row) await ledgerDelete([key]).catch(() => undefined);
+    return null;
 }
 
 /** Fetch (once), store, and evict-to-cap. Never throws: statuses tell. */
@@ -191,11 +194,15 @@ async function ensureCachedThumbInner(url: string, fetchImpl?: (input: RequestIn
     const capBytes = await getThumbCapBytes();
     if (capBytes <= 0) return "skipped-disabled";
     const key = await thumbKeyFor(url);
-    const ledger = await ledgerAll();
+    let ledger: Map<string, LedgerRow>;
+    try { ledger = await ledgerAll(); } catch (_) { return "failed"; }
     if (ledger.has(key)) {
         const row = ledger.get(key)!;
-        await ledgerPut({ key, size: row.size, lastAccess: Date.now() });
-        return "exists";
+        const dirs = await volumeReadDirectories(DATA_ROOT_THUMBS_DIR);
+        for (const entry of dirs) {
+            try { const file = await (await entry.dir.getFileHandle(key)).getFile(); if (file && file.size > 0) { await ledgerPut(Object.assign({}, row, { lastAccess: Date.now(), volumeId: entry.volumeId === "opfs" ? undefined : entry.volumeId })).catch(() => undefined); return "exists"; } }
+            catch (_) { /* next volume */ }
+        }
     }
     let blob: Blob;
     try {
@@ -214,12 +221,14 @@ async function ensureCachedThumbInner(url: string, fetchImpl?: (input: RequestIn
     if (blob.size > capBytes) return "skipped-too-big";
 
     try {
-        const dir = await thumbDirectory();
-        const handle = await dir.getFileHandle(key, { create: true });
+        const chosen = await thumbDirectory();
+        const handle = await chosen.dir.getFileHandle(key, { create: true });
         const writable = await (handle as any).createWritable();
         await writable.write(blob);
         await writable.close();
-        await ledgerPut({ key, size: blob.size, lastAccess: Date.now() });
+        const row: LedgerRow = { key, size: blob.size, lastAccess: Date.now() };
+        if (chosen.volumeId !== "opfs") row.volumeId = chosen.volumeId;
+        await ledgerPut(row);
     } catch (_) {
         return "failed";
     }
@@ -270,12 +279,11 @@ export async function cacheStats(): Promise<{ entries: number; bytes: number }> 
 /** Drop every cached thumb and the ledger. The cap setting survives. */
 export async function clearThumbCache(): Promise<void> {
     try {
-        const dir = await thumbDirectory();
-        try {
-            for await (const name of (dir as any).keys()) {
-                try { await dir.removeEntry(name); } catch (_) { /* gone */ }
-            }
-        } catch (_) { /* iteration unsupported: nothing enumerable */ }
+        const dirs = await volumeReadDirectories(DATA_ROOT_THUMBS_DIR);
+        for (const entry of dirs) {
+            try { for await (const name of (entry.dir as any).keys()) { try { await entry.dir.removeEntry(name); } catch (_) { /* gone */ } } }
+            catch (_) { /* iteration unsupported: nothing enumerable */ }
+        }
     } catch (_) { /* no directory yet */ }
     try {
         const ledger = await ledgerAll();

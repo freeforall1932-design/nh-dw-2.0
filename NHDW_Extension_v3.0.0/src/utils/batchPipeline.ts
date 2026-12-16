@@ -683,7 +683,8 @@ export async function runBatchDownload(args: {
                     // history normalization or the resolved JSON, as separate
                     // provenance for a privileged server-archive request.
                     gallerySettings: Object.assign({}, gallerySettings, {
-                        archiveIdentity: archiveIdentityFromBatchKey(key, options.site)
+                        archiveIdentity: archiveIdentityFromBatchKey(key, options.site),
+                        archiveKey: isFinalSave ? "batch:" + batchKeys.concat(storeKey(key)).sort().join(",") : (effectiveSeparate ? storeKey(key) : undefined)
                     }),
                     sourceTabId: sourceTabId
                 });

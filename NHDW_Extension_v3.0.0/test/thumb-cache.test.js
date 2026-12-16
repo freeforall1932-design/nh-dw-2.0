@@ -22,7 +22,7 @@ const {
     thumbPlan,
     totalBytes,
 } = require("../build/test/library/thumbLru.js");
-const { LIBRARY_DB_NAME, LIBRARY_DB_VERSION, THUMBS_STORE_NAME, VISITED_STORE_NAME } = require("../build/test/utils/libraryDb.js");
+const { LIBRARY_DB_NAME, LIBRARY_DB_VERSION, THUMBS_STORE_NAME, VISITED_STORE_NAME, VOLUMES_STORE_NAME } = require("../build/test/utils/libraryDb.js");
 
 function entry(key, size, lastAccess) {
     return { key, size, lastAccess };
@@ -121,10 +121,11 @@ describe("thumb cache settings + shared database", () => {
         assert.strictEqual(CACHE_CAP_STORAGE, "libraryThumbCacheMb");
     });
 
-    it("shares one library database with the visited log (v3: + handles store)", () => {
+    it("shares one library database with the visited log (v4: + volume registry)", () => {
         assert.strictEqual(LIBRARY_DB_NAME, "nhdw-library");
-        assert.strictEqual(LIBRARY_DB_VERSION, 3, "the data-root handle store joins in place");
+        assert.strictEqual(LIBRARY_DB_VERSION, 4, "the volume registry joins in place without deleting old stores");
         assert.strictEqual(THUMBS_STORE_NAME, "thumbs");
         assert.strictEqual(VISITED_STORE_NAME, "visited");
+        assert.strictEqual(VOLUMES_STORE_NAME, "volumes");
     });
 });

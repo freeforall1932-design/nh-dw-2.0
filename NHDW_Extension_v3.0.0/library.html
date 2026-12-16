@@ -18,6 +18,7 @@
   <nav id="rail" aria-label="Library sections">
     <p class="eyebrow">NHDW · LIBRARY</p>
     <button type="button" data-section="browse" class="railButton active" aria-current="page">Browse</button>
+    <button type="button" data-section="translate" class="railButton" aria-current="false">Translate</button>
     <button type="button" data-section="bookmarks" class="railButton" aria-current="false">Bookmarks</button>
     <button type="button" data-section="history" class="railButton" aria-current="false">History</button>
     <button type="button" data-section="queue" class="railButton" aria-current="false">Queue</button>
@@ -26,6 +27,7 @@
 
   <div id="libraryContent">
     <p id="libraryNotice" class="notice" role="status">Loading the library…</p>
+    <div id="volumeReconnect" class="notice" hidden><span id="volumeReconnectText"></span> <button id="volumeReconnectReview" type="button" class="secondary">Review duplicates</button></div>
 
     <section data-name="browse" aria-labelledby="browseHeading">
       <h1 id="browseHeading">Browse the offline index</h1>
@@ -60,7 +62,54 @@
       </div>
       <div id="selectionBar">
         <span id="selectionInfo">Nothing selected.</span>
+        <button id="translateSelection" type="button" class="secondary" disabled>Translate selected</button>
         <button id="sendQueue" type="button" disabled>Send to queue</button>
+      </div>
+    </section>
+
+    <section data-name="translate" hidden aria-labelledby="translateHeading">
+      <h1 id="translateHeading">Translate</h1>
+      <p class="hint">Manual only: search the separate Librarian for an indexed series, or choose local images/PDFs. Nothing is uploaded until you click an explicit Translate or Upload button. Configure and save the Translator and Librarian URLs separately in Settings.</p>
+      <div class="translationPanel">
+        <h2>Librarian series</h2>
+        <div class="translationFields">
+          <label for="librarianSearch">Search title, key or tag <input id="librarianSearch" type="search" placeholder="e.g. a series title" spellcheck="false"></label>
+          <label for="librarianTag">Exact tag (optional) <input id="librarianTag" type="search" placeholder="e.g. vanilla" spellcheck="false"></label>
+          <button id="librarianSearchGo" type="button">Search Librarian</button>
+        </div>
+        <p id="librarianSearchStatus" class="hint" role="status" aria-live="polite">No search run yet.</p>
+        <div id="librarianResults" class="cardGrid" aria-label="Librarian search results"></div>
+        <div class="buttons"><button id="librarianMore" type="button" class="secondary" hidden>Show more results</button></div>
+        <p id="translationBrowseHint" class="hint" hidden></p>
+        <button id="translationFindBrowse" type="button" class="secondary" hidden>Find selected titles in Librarian</button>
+        <label for="translationKeys">Librarian keys (one per line, optional) <textarea id="translationKeys" rows="3" placeholder="Paste exact keys from the Librarian index" spellcheck="false"></textarea></label>
+        <p id="translationKeysHint" class="hint">Selecting a search result adds its exact backend key. Local Browse IDs are not assumed to be Librarian keys.</p>
+        <div id="translationSelectedKeys" class="buttons" aria-label="Selected Librarian keys"></div>
+      </div>
+      <div class="translationPanel">
+        <h2>Or upload local pages</h2>
+        <label for="translationFiles">Images or PDFs <input id="translationFiles" type="file" accept="image/*,.pdf" multiple></label>
+        <p id="translationFilesHint" class="hint">Choosing files only previews them. Upload &amp; translate sends them to the saved Translator URL; file names are made ASCII-safe for older servers.</p>
+        <button id="translationUpload" type="button" class="secondary" disabled>Upload &amp; translate</button>
+      </div>
+      <div class="translationPanel">
+        <h2>Job options &amp; progress</h2>
+        <div class="translationFields">
+          <label for="translationTo">Target language <input id="translationTo" type="text" value="en" placeholder="e.g. en, id, ja" spellcheck="false"></label>
+          <label for="translationScope">Librarian scope <select id="translationScope"><option value="cover">Cover and registered samples</option><option value="full">Full series (up to 200 pages per item)</option></select></label>
+          <label class="check"><input id="translationRender" type="checkbox"> Render translated images/PDFs when available</label>
+        </div>
+        <div class="buttons"><button id="translationStart" type="button" disabled>Translate selected series</button></div>
+        <p id="translationStatus" class="hint" role="status" aria-live="polite">No translation job started.</p>
+        <progress id="translationProgress" max="1" value="0" hidden aria-label="Translation progress"></progress>
+        <div class="translationFields">
+          <label for="translationJobId">Job ID (to resume a known job) <input id="translationJobId" type="text" placeholder="Paste a job ID" spellcheck="false"></label>
+          <button id="translationTrack" type="button" class="secondary" disabled>Track job</button>
+          <button id="translationRefresh" type="button" class="secondary" hidden>Refresh status</button>
+        </div>
+        <div id="translationResults" aria-label="Translation results"></div>
+        <div class="buttons"><button id="translationDownloadAll" type="button" class="secondary" hidden>Download all results</button></div>
+        <details id="translationLogDetails" hidden><summary>Job log</summary><pre id="translationLog"></pre></details>
       </div>
     </section>
 
@@ -99,7 +148,7 @@
     <section data-name="settings" hidden aria-labelledby="settingsHeading">
       <h1 id="settingsHeading">Settings</h1>
       <h2>Index import</h2>
-      <p class="hint">Accepts the library index format (INDEXER_PLAN.md §2): one <code>_meta</code> header line, tag dictionary rows, then compact gallery rows — plain or gzipped <code>.jsonl</code>. The index is stored in the extension's OPFS, never in chrome.storage.local (that store is small and capped). Re-importing a source replaces that source only.</p>
+      <p class="hint">Accepts the library index format (INDEXER_PLAN.md §2): one <code>_meta</code> header line, tag dictionary rows, then compact gallery rows — plain or gzipped <code>.jsonl</code>. The index is stored in the primary writable data folder, or browser-internal storage when none is available; never in chrome.storage.local (that store is small and capped). Re-importing a source replaces that source only.</p>
       <label>Index file <input id="indexFile" type="file" accept=".jsonl,.gz,.json"></label>
       <p id="importStatus" class="hint" role="status" aria-live="polite"></p>
       <div id="sourceList"></div>
@@ -107,20 +156,33 @@
         <button id="loadSample" type="button" class="secondary">Show bundled sample data</button>
         <button id="exportFullCatalog" type="button" class="secondary">Export librarian .full.jsonl</button>
       </div>
-      <h2>Data root</h2>
+      <h2>Data roots / drives</h2>
       <p id="dataRootStatus" class="hint">Checking…</p>
-      <div class="buttons">
-        <button id="dataRootChoose" type="button" class="secondary">Choose folder…</button>
+      <div class="translationFields">
+        <label for="volumeLabel">Folder label (optional) <input id="volumeLabel" type="text" placeholder="e.g. D: Fast SSD or E: External 4TB" maxlength="100"></label>
+        <button id="dataRootChoose" type="button" class="secondary">Add folder…</button>
+        <button id="dataRootRescan" type="button" class="secondary">Rescan drives</button>
         <button id="dataRootRegrant" type="button" class="secondary" hidden>Re-grant access</button>
         <button id="dataRootClear" type="button" class="secondary" hidden>Back to browser storage</button>
       </div>
-      <p class="hint">Imported indexes and cached thumbnails normally live in browser-internal storage, which is wiped whenever the extension folder moves (a new unpacked install gets a new extension ID). A chosen folder on any drive survives that: existing data is copied into <code>library/</code> and <code>thumbs/</code> inside it, and it is used whenever the browser still grants access. The folder is never deleted or modified beyond those two subfolders.</p>
+      <div id="volumeList" aria-label="Registered drives"></div>
+      <p class="hint">Choose folders on D:, E: or another drive (Chromium folder picker; the browser does not expose drive letters automatically). The primary writable folder receives new indexes and archives; if it is unplugged, the next online writable folder is used. Offline folders are kept registered. Browser-internal storage is used only when no folder is online. The first folder copies existing browser indexes/thumbnails without deleting the originals.</p>
+      <div class="translationPanel">
+        <h2>Duplicate reconciliation</h2>
+        <p class="hint">Nothing is deleted automatically. Review duplicates across online folders, then explicitly choose which copy to keep. The surviving copy must be readable and non-empty before deletion; differing index snapshots are not treated as duplicates.</p>
+        <div class="buttons"><button id="volumeReview" type="button" class="secondary" disabled>Review duplicates</button></div>
+        <p id="volumeReviewStatus" class="hint" role="status" aria-live="polite">No duplicate scan run yet.</p>
+        <div id="volumeDuplicateList"></div>
+        <div class="buttons"><button id="volumeKeep" type="button" class="secondary" hidden>Keep selected drive &amp; delete redundant copies</button></div>
+        <label for="volumeKeepSelect" id="volumeKeepLabel" hidden>Drive to keep <select id="volumeKeepSelect"></select></label>
+        <div class="buttons"><button id="volumeMove" type="button" class="secondary" hidden>Move unique items to selected drive</button></div>
+      </div>
       <h2 id="translatorHeading">Translator</h2>
       <p class="hint">Save the separate Translator Web UI URL or API base (the Colab link usually uses port 5002). The Librarian is a separate search-only slot (usually 5005); the KoboldCpp model is usually 5001. Configure the model and optional translation specialist inside the Translator Web UI. Use HTTPS for remote URLs, or HTTP for localhost only.</p>
       <label for="translatorUrl">Translator URL / API <input id="translatorUrl" name="translatorUrl" type="url" placeholder="Paste the Translator Web UI URL" autocomplete="off" spellcheck="false" aria-describedby="translatorHint translatorStatus"></label>
       <label for="translatorToken">Translator token (optional) <input id="translatorToken" name="translatorToken" type="password" placeholder="Only if the server was started with --token" autocomplete="off" spellcheck="false" aria-describedby="translatorTokenHint translatorStatus"></label>
       <p id="translatorHint" class="hint">Open uses the current URL; Save remembers the URL and optional token in this browser only. Test checks <code>/api/extra/version</code> only when clicked. Older servers fall back to <code>/api/info</code> if the fast route is missing.</p>
-      <p id="translatorTokenHint" class="hint">The token is sent only to this Translator URL when testing, never placed in the URL or synced/backed up. Open does not send it; the Web UI prompts separately if needed. Changing the URL clears the token field so it cannot be sent to a different service.</p>
+      <p id="translatorTokenHint" class="hint">The token is sent only to this Translator URL when testing or explicitly starting/tracking/downloading a job, never placed in the URL or synced/backed up. Open does not send it; the Web UI prompts separately if needed. Changing the URL clears the token field so it cannot be sent to a different service.</p>
       <div class="buttons">
         <button id="translatorSave" type="button">Save settings</button>
         <button id="translatorOpen" type="button" class="secondary" disabled>Open Translator</button>
@@ -128,6 +190,18 @@
         <button id="translatorClear" type="button" class="secondary" disabled>Clear</button>
       </div>
       <p id="translatorStatus" class="hint" role="status" aria-live="polite">No Translator URL saved.</p>
+      <h2 id="librarianHeading">Librarian</h2>
+      <p class="hint">Save the separate Librarian Web UI URL (usually port 5005) for Library search and thumbnails. It is search-only; it never starts translation jobs. The Translator URL and token are independent.</p>
+      <label for="librarianUrl">Librarian URL / API <input id="librarianUrl" name="librarianUrl" type="url" placeholder="Paste the Librarian Web UI URL" autocomplete="off" spellcheck="false" aria-describedby="librarianHint librarianStatus"></label>
+      <label for="librarianToken">Librarian token (optional) <input id="librarianToken" name="librarianToken" type="password" placeholder="Only if the Librarian server was started with --token" autocomplete="off" spellcheck="false" aria-describedby="librarianHint librarianStatus"></label>
+      <p id="librarianHint" class="hint">The token is local-only and bound to this URL. Search and thumbnail requests send it only to the saved Librarian URL; Open does not send it. Test is explicit and checks the slot.</p>
+      <div class="buttons">
+        <button id="librarianSave" type="button">Save settings</button>
+        <button id="librarianOpen" type="button" class="secondary" disabled>Open Librarian</button>
+        <button id="librarianTest" type="button" class="secondary" disabled>Test connection</button>
+        <button id="librarianClear" type="button" class="secondary" disabled>Clear</button>
+      </div>
+      <p id="librarianStatus" class="hint" role="status" aria-live="polite">No Librarian URL saved.</p>
       <h2>Watches</h2>
       <p class="hint">A watch is a saved tag combination (e.g. vanilla + english) with a one-click refresh: it walks each tag's newest listings on the source's documented API — sequentially, one page at a time, politely rate-limited — and stops at the first title the index already knows, merging only genuinely new titles. New titles carry a NEW badge in Browse until you clear them. Refreshes never run in parallel, and a rate limit stops the refresh with words instead of retrying.</p>
       <label>Source <select id="watchSource"></select></label>
@@ -141,8 +215,8 @@
       <p class="hint">Off (default): you click Refresh and the walk runs sequentially, as always. On: an hourly alarm nudges THIS tab to run the same sequential walk — and when you first open the tab, if the last refresh is over an hour old, it runs once. The refresh always runs in a real tab (which passes the site's challenges); if this tab is closed, the alarm does nothing and the manual click stays the fallback.</p>
       <h2>Downloads</h2>
       <label class="check"><input id="bypassSaveAs" type="checkbox"> Always skip Chrome's "ask where to save" dialog for this extension's downloads</label>
-      <label class="check"><input id="downloadToRoot" type="checkbox"> Save finished ZIP/CBZ/PDF archives into the data root (folder structure mirrors Downloads)</label>
-      <p class="hint">Off (default) keeps your browser's own download behavior untouched. The data-root option hands completed archives to the chosen folder directly — the browser's download list will not show them, and raw mode still uses the download manager. A write failure always falls back to the browser path, so an archive is never lost to this setting.</p>
+      <label class="check"><input id="downloadToRoot" type="checkbox"> Save finished ZIP/CBZ/PDF archives into the primary writable data root (folder structure mirrors Downloads)</label>
+      <p class="hint">Off (default) keeps your browser's own download behavior untouched. The data-root option hands completed archives to the primary writable folder, or the next online writable folder if the primary is unplugged — the browser's download list will not show them, and raw mode still uses the download manager. A write failure always falls back to the browser path, so an archive is never lost to this setting.</p>
       <h2>Dead marks</h2>
       <p id="deadMarksStatus" class="hint">Checking…</p>
       <div class="buttons"><button id="deadMarksClear" type="button" class="secondary">Clear dead marks</button></div>
@@ -169,7 +243,7 @@
       <label>Cache cap (MB, 0 disables) <input id="thumbCacheMb" type="number" min="0" max="512000" step="64"></label>
       <p id="thumbCacheStatus" class="hint"></p>
       <div class="buttons"><button id="thumbCacheClear" type="button" class="secondary">Clear thumbnail cache</button></div>
-      <p class="hint">In the cached mode, covers you have browsed are kept in the extension's OPFS under this cap (least-recently-used is evicted first): the next view serves them from disk, instantly, even with no internet. Keeping them needs the CDN host grant (the panel's CDN notice); without it covers still display live from the site — nothing is bypassed, nothing breaks. Live-only mode never reads or writes the cache, but keeps stored covers, so switching back restores them.</p>
+      <p class="hint">In the cached mode, covers you have browsed are kept in the primary writable data folder (or browser-internal storage) under this cap (least-recently-used is evicted first): the next view serves them from disk, instantly, even with no internet. Keeping them needs the CDN host grant (the panel's CDN notice); without it covers still display live from the site — nothing is bypassed, nothing breaks. Live-only mode never reads or writes the cache, but keeps stored covers, so switching back restores them.</p>
     </section>
   </div>
 </main>

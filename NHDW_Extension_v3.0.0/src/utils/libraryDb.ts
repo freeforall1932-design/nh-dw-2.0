@@ -5,16 +5,15 @@
 // capped chrome.storage.local (§8.1).
 //
 // Version history: 1 = visited store; 2 = + thumbs ledger store; 3 =
-// + handles store (the §7.1 data-root directory handle, which only IndexedDB
-// can persist). Upgrade is idempotent (each store is created only when
-// missing), so an older build's database upgrades in place and a newer
-// build's open() is a no-op.
+// + handles store; 4 = + multi-volume registry (legacy handle migrates in place).
+// Upgrades create only missing stores and never delete older data.
 
 export const LIBRARY_DB_NAME = "nhdw-library";
-export const LIBRARY_DB_VERSION = 3;
+export const LIBRARY_DB_VERSION = 4;
 export const VISITED_STORE_NAME = "visited";
 export const THUMBS_STORE_NAME = "thumbs";
 export const HANDLES_STORE_NAME = "handles";
+export const VOLUMES_STORE_NAME = "volumes";
 
 export function openLibraryDb(): Promise<IDBDatabase> {
     if (typeof indexedDB === "undefined") {
@@ -33,6 +32,9 @@ export function openLibraryDb(): Promise<IDBDatabase> {
             if (!db.objectStoreNames.contains(HANDLES_STORE_NAME)) {
                 db.createObjectStore(HANDLES_STORE_NAME, { keyPath: "name" });
             }
+            if (!db.objectStoreNames.contains(VOLUMES_STORE_NAME)) {
+                db.createObjectStore(VOLUMES_STORE_NAME, { keyPath: "volumeId" });
+            }
         };
         open.onsuccess = () => resolve(open.result);
         open.onerror = () => reject(open.error || new Error("could not open the library database"));
@@ -47,8 +49,48 @@ export function idbRequestToPromise<T>(request: IDBRequest<T>): Promise<T> {
     });
 }
 
+function transactionDone(tx: IDBTransaction): Promise<void> {
+    return new Promise((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error || new Error("IndexedDB transaction aborted"));
+        tx.onerror = () => reject(tx.error || new Error("IndexedDB transaction failed"));
+    });
+}
+
+export async function getVolumeRecords<T>(): Promise<T[]> {
+    const db = await openLibraryDb();
+    try {
+        const tx = db.transaction(VOLUMES_STORE_NAME, "readonly");
+        const done = transactionDone(tx);
+        const rows = await idbRequestToPromise(tx.objectStore(VOLUMES_STORE_NAME).getAll() as IDBRequest<T[]>);
+        await done;
+        return Array.isArray(rows) ? rows : [];
+    } finally { db.close(); }
+}
+
+export async function putVolumeRecord<T>(row: T): Promise<void> {
+    const db = await openLibraryDb();
+    try {
+        const tx = db.transaction(VOLUMES_STORE_NAME, "readwrite");
+        const done = transactionDone(tx);
+        tx.objectStore(VOLUMES_STORE_NAME).put(row);
+        await done;
+    } finally { db.close(); }
+}
+
+export async function deleteVolumeRecord(id: string): Promise<void> {
+    const db = await openLibraryDb();
+    try {
+        const tx = db.transaction(VOLUMES_STORE_NAME, "readwrite");
+        const done = transactionDone(tx);
+        tx.objectStore(VOLUMES_STORE_NAME).delete(id);
+        await done;
+    } finally { db.close(); }
+}
+
 // ---- stored handles (§7.1): FileSystemDirectoryHandle objects persist in
-// IndexedDB; chrome.storage cannot hold them. One named handle today.
+// IndexedDB; chrome.storage cannot hold them. The legacy dataRoot key migrates
+// to the volumes store and is never used again once migration succeeds.
 
 interface StoredHandle {
     name: string;

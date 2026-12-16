@@ -78,7 +78,7 @@ async function flushAsync(turns = 8) {
     }
 }
 
-async function bootLibrary({ hash = "", libraryFiles = {}, localStore = {}, onMessage, fetchImpl } = {}) {
+async function bootLibrary({ hash = "", libraryFiles = {}, localStore = {}, onMessage, fetchImpl, indexedDb } = {}) {
     const bundleCode = fs.readFileSync(path.join(root, "js", "library.js"), "utf8");
     const pageErrors = [];
     const virtualConsole = new VirtualConsole();
@@ -96,6 +96,7 @@ async function bootLibrary({ hash = "", libraryFiles = {}, localStore = {}, onMe
     if (typeof fetchImpl === "function") {
         win.fetch = fetchImpl;
     }
+    if (indexedDb) Object.defineProperty(win, "indexedDB", { configurable: true, value: indexedDb });
 
     if (crypto.webcrypto) {
         Object.defineProperty(win, "crypto", {
@@ -180,6 +181,34 @@ async function bootLibrary({ hash = "", libraryFiles = {}, localStore = {}, onMe
     return dom;
 }
 
+function makeVolumeDb(volumes) {
+    const stores = new Map([["volumes", new Map(volumes.map((volume) => [volume.volumeId, volume]))]]);
+    function store(name) { if (!stores.has(name)) stores.set(name, new Map()); return stores.get(name); }
+    return { open() {
+        const req = {}; const db = { objectStoreNames: { contains: (name) => stores.has(name) }, createObjectStore: store, close() {}, transaction(name) {
+            const tx = { objectStore() { const rows = store(name); return {
+                get(key) { const r = {}; queueMicrotask(() => { r.result = rows.get(key); if (r.onsuccess) r.onsuccess(); }); return r; },
+                getAll() { const r = {}; queueMicrotask(() => { r.result = Array.from(rows.values()); if (r.onsuccess) r.onsuccess(); }); return r; },
+                put(value) { rows.set(value.volumeId || value.name || value.key, value); const r = {}; queueMicrotask(() => { r.result = value; if (r.onsuccess) r.onsuccess(); }); return r; },
+                delete(key) { rows.delete(key); const r = {}; queueMicrotask(() => { if (r.onsuccess) r.onsuccess(); }); return r; }
+            }; } }; setImmediate(() => { if (tx.oncomplete) tx.oncomplete(); }); return tx;
+        } }; req.result = db; queueMicrotask(() => { if (req.onupgradeneeded) req.onupgradeneeded(); if (req.onsuccess) req.onsuccess(); }); return req;
+    } };
+}
+
+function makeVolumeDir(name, files = {}) {
+    function dir(label) { const map = new Map(); const children = new Map(); return { name: label, map, children,
+        async *keys() { for (const key of map.keys()) yield key; for (const key of children.keys()) yield key; },
+        async getDirectoryHandle(key, options) { if (!children.has(key)) { if (options && options.create) children.set(key, dir(key)); else throw new Error("NotFoundError: " + key); } return children.get(key); },
+        async getFileHandle(key, options) { if (!map.has(key)) { if (options && options.create) map.set(key, ""); else throw new Error("NotFoundError: " + key); } return { async getFile() { const value = map.get(key); return { size: Buffer.byteLength(value), async text() { return value; }, async arrayBuffer() { return Buffer.from(value); }, slice(start, end) { return { async arrayBuffer() { return Buffer.from(value.slice(start, end)); }, async text() { return value.slice(start, end); } }; } }; }, async createWritable() { let next; return { async write(value) { next = String(value); }, async close() { map.set(key, next); } }; } }; },
+        async removeEntry(key) { if (map.delete(key) || children.delete(key)) return; throw new Error("NotFoundError: " + key); },
+        async queryPermission() { return "granted"; }, async requestPermission() { return "granted"; }
+    }; }
+    const root = dir(name);
+    for (const [key, value] of Object.entries(files)) { const parts = key.split("/"); let parent = root; for (const part of parts.slice(0, -1)) { if (!parent.children.has(part)) parent.children.set(part, dir(part)); parent = parent.children.get(part); } parent.map.set(parts[parts.length - 1], value); }
+    return root;
+}
+
 function buildLargeIndexJsonl(rowCount) {
     const lines = [
         JSON.stringify({
@@ -219,7 +248,7 @@ describe("library.html UI wiring (rail navigation + Browse #showMore)", () => {
 
         assert.deepStrictEqual(visibleNames(), ["browse"]);
 
-        for (const section of ["bookmarks", "history", "queue", "settings", "browse"]) {
+        for (const section of ["translate", "bookmarks", "history", "queue", "settings", "browse"]) {
             const btn = doc.querySelector(`#rail button[data-section="${section}"]`);
             assert.ok(btn, "missing rail button for " + section);
             btn.click();
@@ -571,6 +600,108 @@ describe("library.html UI wiring (rail navigation + Browse #showMore)", () => {
         assert.ok(status.textContent.includes("search-only"));
         assert.ok(status.textContent.includes("Translator Web UI URL"));
         assert.strictEqual(doc.getElementById("translatorOpen").disabled, false);
+    });
+
+    it("keeps Librarian search/thumbnails separate from Translator jobs and downloads explicit results", async () => {
+        const requests = [];
+        const dom = await bootLibrary({ localStore: {
+            libraryTranslatorUrl: "https://translator.example", libraryTranslatorToken: "translator-token", libraryTranslatorTokenUrl: "https://translator.example",
+            libraryLibrarianUrl: "https://librarian.example", libraryLibrarianToken: "librarian-token", libraryLibrarianTokenUrl: "https://librarian.example"
+        }, async fetchImpl(url, init) {
+            requests.push({ url, init });
+            const u = String(url);
+            if (u.includes("/extra/version")) return { status: 200, headers: { get: () => "application/json" }, async json() { return { result: "MangaTranslator", slot: u.includes("librarian") ? "librarian" : "translator" }; } };
+            if (u.includes("/library/search")) return { status: 200, headers: { get: () => "application/json" }, async json() { return { count: 1, items: [{ key: "Series", title: "Series Title", tags: ["vanilla"], thumb: "cover.jpg" }] }; } };
+            if (u.includes("/library/thumb")) return { status: 200, headers: { get: () => "image/jpeg" }, async blob() { return new Blob(["image"], { type: "image/jpeg" }); } };
+            if (u.includes("/library/translate")) return { status: 200, headers: { get: () => "application/json" }, async json() { return { id: "job-1" }; } };
+            if (u.includes("/status")) return { status: 200, headers: { get: () => "application/json" }, async json() { return { id: "job-1", state: "done", to: "en", files: [{ name: "Series/cover", state: "done", pages: 1, segments: 2, outputs: ["safe.txt"] }], log: ["finished"] }; } };
+            if (u.includes("/file")) return { status: 200, headers: { get: () => "text/plain" }, async blob() { return new Blob(["translated"], { type: "text/plain" }); } };
+            throw new Error("Unexpected URL: " + u);
+        } });
+        const doc = dom.window.document;
+        dom.window.URL.createObjectURL = () => "blob:fixture"; dom.window.URL.revokeObjectURL = () => {};
+        dom.window.HTMLAnchorElement.prototype.click = function () {};
+        assert.strictEqual(requests.length, 0, "boot must not contact either slot");
+        doc.querySelector('#rail button[data-section="translate"]').click();
+        doc.getElementById("librarianSearch").value = "Series";
+        doc.getElementById("librarianSearchGo").click();
+        await flushAsync(20);
+        assert.ok(requests.some((r) => r.url.includes("librarian.example/api/extra/version")));
+        assert.ok(requests.some((r) => r.url.includes("librarian.example/api/library/search?q=Series")));
+        assert.ok(requests.some((r) => r.url.includes("librarian.example/api/library/thumb?key=cover.jpg")));
+        assert.ok(requests.filter((r) => r.url.includes("librarian.example")).every((r) => r.init.headers["X-Translator-Token"] === "librarian-token"));
+        const checkbox = doc.querySelector("#librarianResults input.rowSelect"); assert.ok(checkbox); checkbox.checked = true; checkbox.dispatchEvent(new dom.window.Event("change"));
+        assert.strictEqual(doc.getElementById("translationStart").disabled, false);
+        doc.getElementById("translationStart").click(); await flushAsync(25);
+        const post = requests.find((r) => r.url.includes("translator.example/api/library/translate")); assert.ok(post); assert.strictEqual(post.init.headers["X-Translator-Token"], "translator-token"); assert.deepStrictEqual(Array.from(JSON.parse(post.init.body).keys), ["Series"]);
+        assert.ok(doc.getElementById("translationStatus").textContent.includes("Finished"));
+        const download = doc.querySelector("#translationResults button"); assert.ok(download); download.click(); await flushAsync(15);
+        assert.ok(requests.some((r) => r.url.includes("translator.example/api/file?id=job-1&name=safe.txt") && r.init.headers["X-Translator-Token"] === "translator-token"));
+        assert.ok(requests.filter((r) => r.url.includes("translator.example")).every((r) => r.init.headers["X-Translator-Token"] === "translator-token"));
+        doc.getElementById("librarianUrl").value = "https://other-librarian.example";
+        doc.getElementById("librarianUrl").dispatchEvent(new dom.window.Event("input"));
+        assert.strictEqual(doc.getElementById("librarianToken").value, "");
+        doc.getElementById("librarianSave").click(); await flushAsync(15);
+        assert.strictEqual(doc.getElementById("translationStart").disabled, true);
+        assert.strictEqual(doc.querySelectorAll("#librarianResults .card").length, 0);
+        dom.window.close();
+    });
+
+    it("pages broad Librarian results and reuses thumbnails instead of refetching them", async () => {
+        const thumbs = [];
+        const items = Array.from({ length: 61 }, (_, i) => ({ key: "Item" + i, title: "Item " + i, tags: [], thumb: "cover" + i + ".jpg" }));
+        const dom = await bootLibrary({ localStore: { libraryLibrarianUrl: "https://librarian.example" }, async fetchImpl(url) {
+            const u = String(url);
+            if (u.includes("/extra/version")) return { status: 200, headers: { get: () => "application/json" }, async json() { return { result: "MangaTranslator", slot: "librarian" }; } };
+            if (u.includes("/search")) return { status: 200, headers: { get: () => "application/json" }, async json() { return { count: items.length, items }; } };
+            if (u.includes("/thumb")) { thumbs.push(u); return { status: 200, headers: { get: () => "image/jpeg" }, async blob() { return new Blob(["image"], { type: "image/jpeg" }); } }; }
+            throw new Error(u);
+        } });
+        dom.window.URL.createObjectURL = () => "blob:fixture"; dom.window.URL.revokeObjectURL = () => {};
+        const doc = dom.window.document; doc.getElementById("librarianSearchGo").click(); await flushAsync(35);
+        assert.strictEqual(doc.querySelectorAll("#librarianResults .card").length, 60); assert.strictEqual(thumbs.length, 60); assert.strictEqual(doc.getElementById("librarianMore").hidden, false);
+        doc.getElementById("librarianMore").click(); await flushAsync(25);
+        assert.strictEqual(doc.querySelectorAll("#librarianResults .card").length, 61); assert.strictEqual(thumbs.length, 61); assert.strictEqual(doc.getElementById("librarianMore").hidden, true);
+        dom.window.close();
+    });
+
+    it("does not upload on file selection and refuses a wrong-slot Translator before sending files", async () => {
+        const requests = [];
+        const dom = await bootLibrary({ localStore: { libraryTranslatorUrl: "https://wrong.example", libraryTranslatorToken: "token", libraryTranslatorTokenUrl: "https://wrong.example" }, async fetchImpl(url, init) { requests.push({ url, init }); return { status: 200, headers: { get: () => "application/json" }, async json() { return { result: "MangaTranslator", slot: "librarian" }; } }; } });
+        const doc = dom.window.document; const input = doc.getElementById("translationFiles");
+        Object.defineProperty(input, "files", { configurable: true, value: [new dom.window.File(["data"], "My Page.png", { type: "image/png" })] });
+        input.dispatchEvent(new dom.window.Event("change")); assert.strictEqual(requests.length, 0); assert.strictEqual(doc.getElementById("translationUpload").disabled, false);
+        doc.getElementById("translationUpload").click(); await flushAsync(15);
+        assert.strictEqual(requests.length, 1); assert.ok(requests[0].url.endsWith("/api/extra/version")); assert.ok(doc.getElementById("translationStatus").textContent.includes("search-only"));
+        dom.window.close();
+    });
+
+    it("shows persisted reconnects and scans duplicates without deleting anything", async () => {
+        const marker = (id) => JSON.stringify({ version: 1, volumeId: id });
+        const ledger = (id, path) => JSON.stringify({ version: 1, volumeId: id, archives: [{ key: "nhentai:1", relPath: path, bytes: 7 }], slices: [], samples: [], thumbs: [] });
+        const d = makeVolumeDir("D", { ".nhdw-volume.json": marker("d"), "D.zip": "archive", "library/volume-ledger.json": ledger("d", "D.zip") });
+        const e = makeVolumeDir("E", { ".nhdw-volume.json": marker("e"), "E.zip": "archive", "library/volume-ledger.json": ledger("e", "E.zip") });
+        const volumes = [{ volumeId: "d", label: "D", handle: d, role: "primary", addedAt: 1, lastOnlineAt: 1, lastStatus: "online" }, { volumeId: "e", label: "E", handle: e, role: "secondary", addedAt: 2, lastOnlineAt: 1, lastStatus: "offline" }];
+        const dom = await bootLibrary({ indexedDb: makeVolumeDb(volumes) }); const doc = dom.window.document;
+        await flushAsync(30);
+        assert.strictEqual(doc.getElementById("volumeReconnect").hidden, false);
+        assert.ok(doc.getElementById("volumeReconnectText").textContent.includes("E reconnected"));
+        assert.ok(doc.getElementById("volumeReviewStatus").textContent.includes("1 duplicate group"));
+        assert.strictEqual(d.map.has("D.zip"), true); assert.strictEqual(e.map.has("E.zip"), true);
+        doc.getElementById("volumeReconnectReview").click(); await flushAsync(20);
+        assert.strictEqual(doc.querySelector('section[data-name="settings"]').hidden, false);
+        e.map.delete(".nhdw-volume.json"); doc.getElementById("dataRootRescan").click(); await flushAsync(25);
+        assert.ok(doc.getElementById("dataRootStatus").textContent.includes("Unplugged"));
+        assert.strictEqual(doc.getElementById("volumeReview").disabled, true);
+        dom.window.close();
+    });
+
+    it("opens Translate from Browse selection without assuming local IDs are backend keys", async () => {
+        const dom = await bootLibrary({ libraryFiles: { "nhentai.jsonl": buildLargeIndexJsonl(1) } });
+        const doc = dom.window.document; const select = doc.querySelector("#results input.rowSelect"); select.checked = true; select.dispatchEvent(new dom.window.Event("change"));
+        assert.strictEqual(doc.getElementById("translateSelection").disabled, false); doc.getElementById("translateSelection").click();
+        assert.strictEqual(doc.querySelector('section[data-name="translate"]').hidden, false); assert.ok(doc.getElementById("translationBrowseHint").textContent.includes("not assumed")); assert.strictEqual(doc.getElementById("translationKeys").value, "");
+        dom.window.close();
     });
 
     it("exports <site>.full.jsonl via Settings -> Export librarian .full.jsonl and ignores .full.jsonl on reload", async () => {
