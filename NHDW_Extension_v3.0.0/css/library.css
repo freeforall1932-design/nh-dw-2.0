@@ -292,3 +292,24 @@ button.crossChip {
 }
 
 button.crossChip:hover { border-color: var(--accent-ink); }
+
+/* Manual translation and multi-drive controls use existing component tokens. */
+.translationPanel { border: 1px solid var(--line); border-radius: var(--radius-md); padding: 12px; margin: 12px 0; background: var(--surface-2); }
+.translationFields { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.translationFields label { flex: 1 1 180px; margin: 0; }
+.translationFields label.check { flex: 1 1 220px; align-self: center; }
+.translationFields button { align-self: end; }
+#translationKeys { display: block; width: 100%; margin-top: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); font: inherit; color: var(--ink); background: var(--surface); resize: vertical; }
+#translationProgress { width: 100%; accent-color: var(--accent); }
+#translationLog { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); font-size: 11px; }
+.translationOutput { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border-bottom: 1px solid var(--line); padding: 6px 0; }
+.translationOutput span { flex: 1 1 160px; overflow-wrap: anywhere; }
+.volumeRow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border-bottom: 1px solid var(--line); padding: 8px 0; }
+.volumeRow span { flex: 1 1 180px; overflow-wrap: anywhere; }
+.volumeDuplicate { border-bottom: 1px solid var(--line); padding: 8px 0; }
+.volumeDuplicate p { margin: 3px 0; overflow-wrap: anywhere; }
+#volumeReconnect { margin-bottom: 12px; }
+#volumeReconnect button { margin-left: 8px; }
+#selectionBar { flex-wrap: wrap; }
+#selectionBar button { flex: 0 0 auto; }
+@media (max-width: 480px) { .translationFields label { flex-basis: 100%; } .volumeRow span { flex-basis: 100%; } }

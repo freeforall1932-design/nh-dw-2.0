@@ -11,8 +11,8 @@
 //   node tools/indexer/export-full.js --library-dir /path/to/data-root [--site nhentai]
 //   node tools/indexer/export-full.js --in indexes/nhentai.jsonl.gz [--cards indexes/nhentai-all.cards.jsonl] [--out indexes/nhentai.full.jsonl]
 //
-// Stage-then-promote: writes <out>.tmp, fsyncs, then atomically renames -> <out>.
-// Existing <site>.jsonl files are never modified.
+// Stage-then-promote: writes a unique <out>.<pid>.<timestamp>.<nonce>.tmp,
+// fsyncs, then atomically renames -> <out>. Existing <site>.jsonl files are never modified.
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -64,9 +64,18 @@ function sha256Hex(text) {
     return crypto.createHash('sha256').update(String(text), 'utf8').digest('hex');
 }
 
+class InvalidCatalogSiteError extends Error {
+    constructor(site) {
+        super('invalid source slug in catalog header: ' + JSON.stringify(site) + ' (use letters, numbers, dots, underscores or hyphens; no paths)');
+        this.name = 'InvalidCatalogSiteError';
+    }
+}
+
 function normalizeSite(site) {
     const raw = String(site === undefined || site === null ? '' : site).trim().toLowerCase();
-    return raw === '' || raw.includes(':') ? 'nhentai' : raw;
+    if (raw === '') return 'nhentai';
+    if (!/^[a-z0-9_-][a-z0-9._-]*$/.test(raw)) throw new InvalidCatalogSiteError(site);
+    return raw;
 }
 
 function sourceUrlForSite(site, id, overrideUrl) {
@@ -132,9 +141,11 @@ function parseCompactIndex(text) {
 
     const header = JSON.parse(lines[0]);
     const meta = header && header._meta;
-    if (!meta || meta.schema !== 1 || meta.kind === 'full' || typeof meta.site !== 'string' || !meta.site) {
+    if (!meta || meta.schema !== 1 || (typeof meta.kind === 'string' && meta.kind !== '') || typeof meta.site !== 'string') {
         throw new Error('not a compact schema-1 <site>.jsonl catalog');
     }
+    if (!meta.site.trim()) throw new InvalidCatalogSiteError(meta.site);
+    normalizeSite(meta.site);
 
     const tags = new Map();
     const rows = [];
@@ -291,31 +302,44 @@ function buildFullCatalogTextFromCompact(compactText, enrichmentsByKey) {
     return { site, count: rows.length, text: outLines.join('\n') + '\n' };
 }
 
-function writeStageThenPromote(outPath, content, gzAlso) {
-    const dir = path.dirname(outPath);
-    fs.mkdirSync(dir, { recursive: true });
-    const tmpPath = outPath + '.tmp';
-    const fd = fs.openSync(tmpPath, 'w');
+function stageFile(outPath, content) {
+    const tmpPath = outPath + '.' + process.pid + '.' + Date.now() + '.' + crypto.randomBytes(8).toString('hex') + '.tmp';
+    let fd;
+    let created = false;
     try {
-        fs.writeSync(fd, content, 0, 'utf8');
+        fd = fs.openSync(tmpPath, 'wx');
+        created = true;
+        fs.writeFileSync(fd, content);
         fs.fsyncSync(fd);
-    } finally {
         fs.closeSync(fd);
-    }
-    fs.renameSync(tmpPath, outPath);
-
-    if (gzAlso) {
-        const gzPath = outPath + '.gz';
-        const gzTmp = gzPath + '.tmp';
-        const gzBuf = zlib.gzipSync(Buffer.from(content, 'utf8'));
-        const gzFd = fs.openSync(gzTmp, 'w');
-        try {
-            fs.writeSync(gzFd, gzBuf);
-            fs.fsyncSync(gzFd);
-        } finally {
-            fs.closeSync(gzFd);
+        fd = undefined;
+        return tmpPath;
+    } catch (error) {
+        if (fd !== undefined) {
+            try { fs.closeSync(fd); } catch (_) { /* preserve the original error */ }
         }
-        fs.renameSync(gzTmp, gzPath);
+        if (created) {
+            try { fs.rmSync(tmpPath, { force: true }); } catch (_) { /* best effort */ }
+        }
+        throw error;
+    }
+}
+
+function writeStageThenPromote(outPath, content, gzAlso) {
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    const staged = [];
+    try {
+        staged.push({ tmp: stageFile(outPath, content), target: outPath });
+        if (gzAlso) {
+            const gzPath = outPath + '.gz';
+            const gzBuf = zlib.gzipSync(Buffer.from(content, 'utf8'));
+            staged.push({ tmp: stageFile(gzPath, gzBuf), target: gzPath });
+        }
+        for (const item of staged) fs.renameSync(item.tmp, item.target);
+    } finally {
+        for (const item of staged) {
+            try { fs.rmSync(item.tmp, { force: true }); } catch (_) { /* best effort */ }
+        }
     }
 }
 
@@ -353,6 +377,7 @@ function isCatalogIndexFileName(fileName) {
 }
 
 function exportLibraryDirFullCatalogs({ rootDir, siteFilter, gz }) {
+    const filter = siteFilter ? normalizeSite(siteFilter) : '';
     const resolved = path.resolve(rootDir);
     const libDir = fs.existsSync(path.join(resolved, 'library')) && fs.statSync(path.join(resolved, 'library')).isDirectory()
         ? path.join(resolved, 'library')
@@ -368,11 +393,12 @@ function exportLibraryDirFullCatalogs({ rootDir, siteFilter, gz }) {
         let peek;
         try {
             peek = parseCompactIndex(readMaybeGzipText(inPath));
-        } catch (_) {
+        } catch (error) {
+            if (error instanceof InvalidCatalogSiteError) throw error;
             continue;
         }
         const site = normalizeSite(peek.meta.site);
-        if (siteFilter && site !== normalizeSite(siteFilter)) continue;
+        if (filter && site !== filter) continue;
         const outPath = path.join(libDir, site + '.full.jsonl');
         exported.push(exportIndexFileToFull({ inPath, outPath, gz }));
     }

@@ -26,6 +26,26 @@ npm run test:smoke
 npm run test:e2e  # offline window-less harnesses against the built bundles
 ```
 
+## Translator Web UI / API slot
+
+Open **Library → Settings → Translator** and paste the separate Translator Web UI
+URL (usually the Colab link on port 5002), or its `/api` base. **Save settings**
+remembers the URL and optional token locally; **Open Translator** opens the Web UI
+in a new tab; **Test connection** calls `GET /api/extra/version` only when clicked
+and falls back to `/api/info` on older servers. The optional token is sent only as
+`X-Translator-Token` to that URL, never in a query string, and is not synced or
+backed up. Remote URLs must use HTTPS; HTTP is accepted only for localhost/loopback.
+No host permissions are added and no files are uploaded automatically. The
+Librarian is a separate search-only slot (usually 5005); the KoboldCpp model
+(usually 5001) and optional translation-specialist endpoint are configured in the
+Translator Web UI, not in this slot. **Library → Translate** searches the separate
+Librarian URL, selects exact series keys, or explicitly uploads local images/PDFs.
+Nested thumbnail paths and spaces are supported by the merged backend; older
+servers get a flat-path fallback. The current `/api/file` route still does not
+decode spaces/Unicode in output names, so explicit uploads use ASCII-safe stems
+and library-series downloads show an actionable error when needed. See the
+[KoboldCpp Translator API contract](https://github.com/freeforall1932-design/koboldcpp/blob/concedo/manga-translator/README.md).
+
 The historical upstream readme (Xwilarg's NHentaiDownloader 2.2.0, MV2 era)
 is preserved in the inactive archive folder
 `NHDW_Source_v3.0.0/NHentaiDownloader-2.2.0/README.md`.

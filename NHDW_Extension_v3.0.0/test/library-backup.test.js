@@ -37,6 +37,7 @@ const {
     HANDLES_STORE_NAME,
     THUMBS_STORE_NAME,
     VISITED_STORE_NAME,
+    VOLUMES_STORE_NAME,
 } = require("../build/test/utils/libraryDb.js");
 
 function visitEntry(key, lastVisited, extra) {
@@ -168,11 +169,12 @@ describe("transfer payload library section", () => {
 });
 
 describe("shared database constants (phase 4b)", () => {
-    it("the handles store joins the library database at version 3", () => {
+    it("the handles store survives the v4 volume registry upgrade", () => {
         assert.strictEqual(LIBRARY_DB_NAME, "nhdw-library");
-        assert.strictEqual(LIBRARY_DB_VERSION, 3);
+        assert.strictEqual(LIBRARY_DB_VERSION, 4);
         assert.strictEqual(HANDLES_STORE_NAME, "handles");
         assert.strictEqual(THUMBS_STORE_NAME, "thumbs");
         assert.strictEqual(VISITED_STORE_NAME, "visited");
+        assert.strictEqual(VOLUMES_STORE_NAME, "volumes");
     });
 });

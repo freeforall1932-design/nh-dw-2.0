@@ -237,7 +237,7 @@ export function parseHitomiHistoryExport(rawText: string): ParsedHitomiHistoryEx
         return { records: [], skippedMalformed: 0 };
     }
 
-    if (text.startsWith("[") || (text.startsWith("{") && !text.includes("\n"))) {
+    if (text.startsWith("[") || text.startsWith("{")) {
         try {
             const parsed = JSON.parse(text);
             if (Array.isArray(parsed)) {

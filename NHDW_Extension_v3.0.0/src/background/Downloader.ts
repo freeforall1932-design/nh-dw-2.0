@@ -10,6 +10,8 @@ import { startTrackedDownload, normalizeRawConcurrency, ARCHIVE_COMPLETION_MAX_W
 import { errorMessage } from "../utils/utils";
 import { sanitizeArtifactFilename } from "../utils/artifactName";
 import { downloadToRootFlag, resolveRootDir, writeArtifactIntoDirectory } from "../library/dataRoot";
+import { recordArchiveForRoot } from "../library/volumeReconcile";
+import { composeGalleryKey } from "../utils/siteKeys";
 import { ArchiveIdentity, archiveGalleryId } from "../utils/archiveIdentity";
 import { NhentaiRateLimitError } from "../utils/apiAuth";
 // Re-export so existing tests (`require('../build/test/background/Downloader.js')`)
@@ -18,7 +20,7 @@ export { sanitizeArtifactFilename };
 
 export default class Downloader
 {
-    constructor(jsonTmp: any, path: string, errorCallback: Function, progressCallback: Function, name: string, zip: typeof JSZip, downloadName: string | null, signal: AbortSignal | null = null, source: GallerySource = clearnetSource, settings: { useZip?: string; maxConcurrentDownloads?: number | string; rawMaxConcurrent?: number | string; archiveLayout?: string; apiKey?: string | null; useServerArchive?: boolean; archiveIdentity?: ArchiveIdentity | null; rawMasterFolder?: string; archiveMasterFolder?: string; mirrorFallback?: boolean; downloadToRoot?: boolean } = {})
+    constructor(jsonTmp: any, path: string, errorCallback: Function, progressCallback: Function, name: string, zip: typeof JSZip, downloadName: string | null, signal: AbortSignal | null = null, source: GallerySource = clearnetSource, settings: { useZip?: string; maxConcurrentDownloads?: number | string; rawMaxConcurrent?: number | string; archiveLayout?: string; apiKey?: string | null; useServerArchive?: boolean; archiveIdentity?: ArchiveIdentity | null; archiveKey?: string; rawMasterFolder?: string; archiveMasterFolder?: string; mirrorFallback?: boolean; downloadToRoot?: boolean } = {})
     {
         this.progressCallback = progressCallback;
         this.#errorCallback = errorCallback;
@@ -590,7 +592,11 @@ export default class Downloader
         const destination = await this.#resolveDestination();
         if (destination) {
             try {
-                await writeArtifactIntoDirectory(destination, filename, content);
+                const actual = await writeArtifactIntoDirectory(destination, filename, content);
+                const key = this.#settings && this.#settings.archiveKey ? this.#settings.archiveKey
+                    : (this.#archiveLayout === "flat" ? composeGalleryKey(this.site, this.galleryId) : "");
+                const format = (actual.split(".").pop() || "").toLowerCase();
+                if (key) await recordArchiveForRoot(destination, key, actual, content.size, format);
                 return; // artifact is in the data root; nothing for chrome.downloads to do
             } catch (_) {
                 // Fall through to the browser download path — never lose an
@@ -1171,7 +1177,7 @@ export default class Downloader
     // a relay, because chrome.downloads is not exposed in offscreen documents
     // (only chrome.runtime is).
     saveUrl: ((url: string, filename: string, requireCompletion?: boolean) => Promise<void>) | null = null;
-    #settings: { useZip?: string; maxConcurrentDownloads?: number | string; rawMaxConcurrent?: number | string; archiveLayout?: string; apiKey?: string | null; useServerArchive?: boolean; archiveIdentity?: ArchiveIdentity | null; archiveMasterFolder?: string; mirrorFallback?: boolean; downloadToRoot?: boolean };
+    #settings: { useZip?: string; maxConcurrentDownloads?: number | string; rawMaxConcurrent?: number | string; archiveLayout?: string; apiKey?: string | null; useServerArchive?: boolean; archiveIdentity?: ArchiveIdentity | null; archiveKey?: string; archiveMasterFolder?: string; mirrorFallback?: boolean; downloadToRoot?: boolean };
     // "flat" = this gallery owns the whole archive (pages at the root);
     // "nested" = shared batch archive (one folder per gallery inside).
     #archiveLayout: string = "nested";

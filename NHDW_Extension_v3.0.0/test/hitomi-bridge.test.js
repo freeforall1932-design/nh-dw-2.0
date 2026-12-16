@@ -116,6 +116,20 @@ describe("Hitomi-Downloader history export parser & local-wins merge", () => {
         assert.strictEqual(history["mrm:sweet-memory"].when, 1700003000000);
     });
 
+    it("imports pretty-printed JSON envelopes and single objects without treating lines as JSONL", () => {
+        const task = {
+            type: "nhentai", url: "https://nhentai.net/g/123/", complete: true, title: "Example"
+        };
+        const envelope = parseHitomiHistoryExport(JSON.stringify({ tasks: [task] }, null, 2));
+        assert.deepStrictEqual(envelope, { records: [task], skippedMalformed: 0 });
+        const single = parseHitomiHistoryExport(JSON.stringify(task, null, 2));
+        assert.deepStrictEqual(single, { records: [task], skippedMalformed: 0 });
+        const array = parseHitomiHistoryExport(JSON.stringify([task], null, 2));
+        assert.deepStrictEqual(array, { records: [task], skippedMalformed: 0 });
+        const jsonl = parseHitomiHistoryExport(JSON.stringify(task) + "\n{ malformed\n" + JSON.stringify(task));
+        assert.deepStrictEqual(jsonl, { records: [task, task], skippedMalformed: 1 });
+    });
+
     it("merges Hitomi history non-destructively (local records win, never deletes)", () => {
         const local = {
             "nhentai:366224": { filename: "LocalCopy.cbz", when: 1700000000000 }
