@@ -64,7 +64,7 @@ export function isTerminalTranslation(state: string): boolean {
 
 export interface UploadTranslationOptions { files: File[]; to?: string; render?: boolean; token?: string; timeoutMs?: number; dpi?: number; think?: boolean; forceScan?: boolean; }
 
-/** The pinned Web UI does not decode output filenames; ASCII upload stems stay downloadable. */
+/** The current Web UI does not decode output filenames; ASCII upload stems stay downloadable. */
 export function safeUploadFileName(raw: string): string {
     const base = String(raw || "").split(/[\\/]/).pop() || "page";
     const dot = base.lastIndexOf(".");
@@ -154,7 +154,7 @@ export async function downloadTranslationFile(base: string, id: string, name: st
     });
     try { return { name: clean, blob: await readWebUiBlob(response, "Translator", cleanToken) }; }
     catch (error) {
-        if (response.status === 404 && encodeURIComponent(clean) !== clean) throw new Error("Translator could not find this output. Older servers do not decode spaces or Unicode in output filenames; update the Web UI or upload files with simple ASCII names.");
+        if (response.status === 404 && encodeURIComponent(clean) !== clean) throw new Error("Translator could not find this output. This Web UI does not decode spaces or Unicode in output filenames; update the Web UI or upload files with simple ASCII names.");
         throw error;
     }
 }

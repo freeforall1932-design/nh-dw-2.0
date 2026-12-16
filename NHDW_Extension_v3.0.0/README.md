@@ -38,7 +38,13 @@ backed up. Remote URLs must use HTTPS; HTTP is accepted only for localhost/loopb
 No host permissions are added and no files are uploaded automatically. The
 Librarian is a separate search-only slot (usually 5005); the KoboldCpp model
 (usually 5001) and optional translation-specialist endpoint are configured in the
-Translator Web UI, not in this slot. See the [KoboldCpp Translator API contract](https://github.com/freeforall1932-design/koboldcpp/blob/94147f9/manga-translator/README.md).
+Translator Web UI, not in this slot. **Library → Translate** searches the separate
+Librarian URL, selects exact series keys, or explicitly uploads local images/PDFs.
+Nested thumbnail paths and spaces are supported by the merged backend; older
+servers get a flat-path fallback. The current `/api/file` route still does not
+decode spaces/Unicode in output names, so explicit uploads use ASCII-safe stems
+and library-series downloads show an actionable error when needed. See the
+[KoboldCpp Translator API contract](https://github.com/freeforall1932-design/koboldcpp/blob/concedo/manga-translator/README.md).
 
 The historical upstream readme (Xwilarg's NHentaiDownloader 2.2.0, MV2 era)
 is preserved in the inactive archive folder

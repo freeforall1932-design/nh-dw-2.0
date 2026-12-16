@@ -47,20 +47,22 @@ export async function searchLibrarian(base: string, options: LibrarianSearchOpti
     return { count: typeof data.count === "number" && Number.isFinite(data.count) ? Math.max(0, data.count) : items.length, items };
 }
 
-/** The backend's thumb handler expects a flat filename or a directory name, not a nested path. */
+/** Current servers accept exact nested keys; older servers only handled a flat name or directory. */
 function thumbCandidates(item: Pick<LibrarianItem, "key" | "thumb">): string[] {
-    const candidates: string[] = [];
+    const exact: string[] = []; const legacy: string[] = [];
     for (const value of [item.thumb, item.key]) {
-        const raw = (value || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-        const parts = raw.split("/").filter(Boolean);
-        if (!parts.length) continue;
+        if (typeof value !== "string") continue;
+        const raw = value.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+        const parts = raw.split("/");
+        if (!raw || parts.some((part) => !part || part === "." || part === "..") || /^[a-z]:/i.test(raw) || /[\u0000-\u001f\u007f]/.test(raw)) continue;
+        exact.push(raw);
         const leaf = parts[parts.length - 1];
         if (parts.length > 1) {
-            if (/^thumb(?:\.[^.]*)?$/i.test(leaf)) candidates.push(parts[parts.length - 2]);
-            else { candidates.push(leaf, parts[parts.length - 2]); }
-        } else candidates.push(leaf);
+            if (/^thumb(?:\.[^.]*)?$/i.test(leaf)) legacy.push(parts[parts.length - 2]);
+            else legacy.push(leaf, parts[parts.length - 2]);
+        }
     }
-    return Array.from(new Set(candidates));
+    return Array.from(new Set(exact.concat(legacy)));
 }
 
 export function librarianThumbKey(item: Pick<LibrarianItem, "key" | "thumb">): string { return thumbCandidates(item)[0] || ""; }
@@ -78,7 +80,7 @@ export async function fetchLibrarianThumbnail(base: string, item: Pick<Librarian
         if (response.status === 404) {
             try { await readWebUiBlob(response, "Librarian", cleanToken); } catch (_) { /* release body/timer; try the next supported key */ }
             const needsDecode = /[^\x21-\x7e]/.test(key) || encodeURIComponent(key) !== key;
-            last = new Error(needsDecode ? "Librarian could not find this thumbnail. The pinned Web UI does not decode spaces or Unicode in thumbnail keys; update that Web UI or use a flat ASCII thumbnail filename." : "Librarian could not find this thumbnail. Check the thumbnail path in its index.");
+            last = new Error(needsDecode ? "Librarian could not find this thumbnail. Check the index path; older Web UIs may not decode spaces or Unicode in thumbnail keys. Update that Web UI or use a flat ASCII filename." : "Librarian could not find this thumbnail. Check the thumbnail path in its index.");
             continue;
         }
         return readWebUiBlob(response, "Librarian", cleanToken);

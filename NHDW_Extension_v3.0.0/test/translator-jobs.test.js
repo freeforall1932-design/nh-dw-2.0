@@ -29,10 +29,10 @@ describe("manual Translator jobs and separate Librarian API", () => {
         assert.ok(calls[0].url.includes("q=two%20words"));
         assert.ok(calls[0].url.includes("tag=exact%20tag"));
         assert.ok(!calls[0].url.includes("+"));
-        assert.strictEqual(librarianThumbKey(result.items[0]), "Series");
+        assert.strictEqual(librarianThumbKey(result.items[0]), "Series/thumb.jpg");
         const image = await fetchLibrarianThumbnail("https://librarian.example/prefix", result.items[0], "lib-token", fetcher);
         assert.strictEqual(image.size, 5);
-        assert.ok(calls[1].url.endsWith("/api/library/thumb?key=Series"));
+        assert.ok(calls[1].url.endsWith("/api/library/thumb?key=Series%2Fthumb.jpg"));
         assert.ok(calls.every((call) => call.init.headers["X-Translator-Token"] === "lib-token" && call.init.credentials === "omit" && call.init.redirect === "error"));
     });
 
@@ -87,15 +87,29 @@ describe("manual Translator jobs and separate Librarian API", () => {
         await assert.rejects(downloadTranslationFile("https://translator.example", "job-1", "../escape.txt", "translator-token", fetcher), /unsafe/i);
     });
 
-    it("tries safe nested thumbnail candidates and reports the pinned server's filename-decoding limitation", async () => {
+    it("uses exact nested thumbnail keys with spaces before legacy fallbacks", async () => {
+        const calls = [];
+        const item = { key: "Series X/thumb.jpg", thumb: "Series X/thumb.jpg" };
+        const fetcher = async (url) => { calls.push(new URL(url).searchParams.get("key")); return calls.length === 1 ? blob(200, "image", "image/jpeg") : blob(404); };
+        assert.strictEqual(librarianThumbKey(item), "Series X/thumb.jpg");
+        assert.strictEqual((await fetchLibrarianThumbnail("https://librarian.example", item, "", fetcher)).size, 5);
+        assert.deepStrictEqual(calls, ["Series X/thumb.jpg"]);
+        assert.strictEqual(librarianThumbKey({ key: "../escape.jpg", thumb: "../escape.jpg" }), "");
+    });
+
+    it("tries safe nested thumbnail candidates and reports older-server filename limitations", async () => {
         const calls = [];
         const fetcher = async (url) => { calls.push(url); return blob(404); };
         await assert.rejects(fetchLibrarianThumbnail("https://librarian.example", { key: "Series", thumb: "Series/cover.jpg" }, "", fetcher), /thumbnail path/i);
-        assert.deepStrictEqual(calls.map((url) => new URL(url).searchParams.get("key")), ["cover.jpg", "Series"]);
+        assert.deepStrictEqual(calls.map((url) => new URL(url).searchParams.get("key")), ["Series/cover.jpg", "Series", "cover.jpg"]);
         await assert.rejects(fetchLibrarianThumbnail("https://librarian.example", { key: "Series Name/thumb.jpg", thumb: "Series Name/thumb.jpg" }, "", fetcher), /spaces or Unicode/i);
+        const fallbackCalls = [];
+        const legacy = async (url) => { const key = new URL(url).searchParams.get("key"); fallbackCalls.push(key); return key === "cover.jpg" ? blob(200, "legacy", "image/jpeg") : blob(404); };
+        assert.strictEqual((await fetchLibrarianThumbnail("https://librarian.example", { key: "Series", thumb: "Series/cover.jpg" }, "", legacy)).size, 6);
+        assert.deepStrictEqual(fallbackCalls, ["Series/cover.jpg", "Series", "cover.jpg"]);
     });
 
-    it("reports the pinned server's filename-decoding limitation instead of silently failing", async () => {
-        await assert.rejects(downloadTranslationFile("https://translator.example", "job-1", "Series Name.txt", "translator-token", async () => blob(404)), /older servers do not decode spaces/i);
+    it("reports the current server's output filename-decoding limitation instead of silently failing", async () => {
+        await assert.rejects(downloadTranslationFile("https://translator.example", "job-1", "Series Name.txt", "translator-token", async () => blob(404)), /Web UI does not decode spaces/i);
     });
 });
