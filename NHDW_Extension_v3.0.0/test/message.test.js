@@ -119,3 +119,94 @@ describe('message.bookmarkButtonHtml (item 43)', () => {
             'the smart control documents its secondary (Alt) affordance: ' + info);
     });
 });
+
+// ---- escaping contract (review fix) ----------------------------------------
+// The message helpers build HTML strings for privileged extension pages, so
+// every helper must escape RAW caller text itself. Titles from third-party
+// sites and failed-gallery records from storage are untrusted input: a
+// hostile title must render as text, never as markup. Callers pass raw text
+// (the old pre-escaped-titles contract let one missed caller inject HTML).
+describe('message helpers escape untrusted text', () => {
+    const { escapeHtml } = require('../build/test/utils/utils.js');
+    const evil = '<img src=x onerror="alert(1)">';
+
+    it('escapeHtml also escapes the single quote', () => {
+        assert.strictEqual(escapeHtml('<a href="x">\'&\'</a>'), '&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;');
+    });
+
+    it('downloadProgress escapes status, gallery name and retry text', () => {
+        const html = message.downloadProgress('<b>Downloading</b>', evil, 50, '<i>retry</i>');
+        assert.ok(html.includes('&lt;b&gt;Downloading&lt;/b&gt;'), html);
+        assert.ok(html.includes('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;'), html);
+        assert.ok(html.includes('Retrying (&lt;i&gt;retry&lt;/i&gt;)'), html);
+        assert.ok(!html.includes('<img src=x'), html);
+    });
+
+    it('batchProgress escapes stage and gallery name', () => {
+        const html = message.batchProgress(1, 2, '<svg onload=alert(1)>', '<b>Downloading</b>');
+        assert.ok(html.includes('&lt;svg onload=alert(1)&gt;'), html);
+        assert.ok(html.includes('&lt;b&gt;Downloading&lt;/b&gt;'), html);
+        assert.ok(!html.includes('<svg'), html);
+    });
+
+    it('errorDownload and errorOther escape their text', () => {
+        const a = message.errorDownload('<script>alert(1)</script>');
+        assert.ok(a.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), a);
+        assert.ok(!a.includes('<script>alert'), a);
+        const b = message.errorOther(500, '<b>oops</b>');
+        assert.ok(b.includes('&lt;b&gt;oops&lt;/b&gt;'), b);
+        assert.ok(!b.includes('<b>oops</b>'), b);
+    });
+
+    it('similarList escapes ids (attributes) and titles', () => {
+        const html = message.similarList([{ id: '1" onmouseover="alert(1)', title: evil, pages: 3 }]);
+        assert.ok(html.includes('data-id="1&quot; onmouseover=&quot;alert(1)"'), html);
+        assert.ok(!/data-id="1" onmouseover=/.test(html), html);
+        assert.ok(!html.includes('<img src=x'), html);
+    });
+
+    it('seriesList escapes raw titles and notes', () => {
+        const html = message.seriesList(
+            [{ id: '9', title: evil, pages: 1, done: false, current: false, note: '<b>n</b>' }],
+            ['<b>w</b>']);
+        assert.ok(!html.includes('<img src=x'), html);
+        assert.ok(html.includes('&lt;b&gt;n&lt;/b&gt;'), html);
+        assert.ok(html.includes('&lt;b&gt;w&lt;/b&gt;'), html);
+    });
+
+    it('downloadInfo escapes title and the already-downloaded note', () => {
+        const html = message.downloadInfo(evil, 4, '.zip', 'zip', 'saved <b>name</b>.zip', false);
+        assert.ok(html.includes('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;'), html);
+        assert.ok(html.includes('saved &lt;b&gt;name&lt;/b&gt;.zip'), html);
+        assert.ok(!html.includes('<img src=x'), html);
+    });
+
+    it('similarError, cdnNotice and bookmarkButtonHtml escape their inputs', () => {
+        const err = message.similarError(evil);
+        assert.ok(err.includes('&lt;img') && !err.includes('<img src=x'), err);
+        const cdn = message.cdnNotice(['https://<evil>.nhentai.net/']);
+        assert.ok(cdn.includes('&lt;evil&gt;.nhentai.net'), cdn);
+        assert.ok(!cdn.includes('<evil>'), cdn);
+        const btn = message.bookmarkButtonHtml('x" onclick="alert(1)', 'c" onclick="alert(2)', false, '9" autofocus="');
+        assert.ok(btn.includes('id="x&quot; onclick=&quot;alert(1)"'), btn);
+        assert.ok(btn.includes('data-id="9&quot; autofocus=&quot;"'), btn);
+        assert.ok(!btn.includes('onclick="alert'), btn);
+    });
+
+    it('listDownloadOptions escapes the master folder name', () => {
+        const html = message.listDownloadOptions({
+            format: 'zip', outputMode: 'separate', masterFolder: true,
+            masterFolderName: '<i>X</i>', storedTemplate: '', template: '',
+            singleTemplate: '', replaceSpaces: true, pdfMergeWarnDismissed: false,
+            verifyDownloadedFiles: true, batchNameDate: true
+        });
+        assert.ok(html.includes('Downloads/&lt;i&gt;X&lt;/i&gt;/ folder'), html);
+        assert.ok(!html.includes('<i>X</i>'), html);
+    });
+
+    it('downloadError keeps escaping named galleries (regression guard)', () => {
+        const html = message.downloadError('boom <b>x</b>', evil, false);
+        assert.ok(!html.includes('<img src=x'), html);
+        assert.ok(html.includes('&lt;b&gt;x&lt;/b&gt;'), html);
+    });
+});

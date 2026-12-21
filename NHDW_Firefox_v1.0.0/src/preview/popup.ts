@@ -700,7 +700,7 @@ export default class Popup
                     const history: DownloadHistory = await readHistory();
                     const rec = history[toGalleryKey(id, source.site)];
                     if (rec) {
-                        alreadyNote = escapeHtml(rec.filename) + (rec.when ? " (" + new Date(rec.when).toLocaleDateString() + ")" : "");
+                        alreadyNote = String(rec.filename) + (rec.when ? " (" + new Date(rec.when).toLocaleDateString() + ")" : "");
                     }
                 } catch (_) { /* history is cosmetic; never block the preview */ }
                 // Persistent bookmark list (read-only here): the preview offers
@@ -731,7 +731,7 @@ export default class Popup
                         sideHtml: '<div id="seriesPanel">' + message.seriesIntro(!!(json.tailspace.previous || json.tailspace.next)) + '</div>'
                     }
                     : {};
-                document.getElementById('action')!.innerHTML = message.apiModeBadge(modeState.mode === "keyed") + message.downloadInfo(escapeHtml(title), json.images.pages.length, extension, elems.useZip, alreadyNote, isBookmarked(), infoExtras);
+                document.getElementById('action')!.innerHTML = message.apiModeBadge(modeState.mode === "keyed") + message.downloadInfo(title, json.images.pages.length, extension, elems.useZip, alreadyNote, isBookmarked(), infoExtras);
                 (document.getElementById('path') as HTMLInputElement).value = utils.cleanName(title, elems.replaceSpaces, id);
 
                 // Add event listeners after updating the HTML content.
@@ -892,7 +892,7 @@ export default class Popup
                             const partTitle = (part: any) => String(part.title && part.title.pretty ? part.title.pretty : part.id);
                             seriesPanel.innerHTML = message.seriesList(parts.map((part) => ({
                                 id: String(part.id),
-                                title: escapeHtml(partTitle(part)),
+                                title: partTitle(part),
                                 pages: part.images.pages.length,
                                 done: !!history[toGalleryKey(String(part.id), source.site)],
                                 current: String(part.id) === String(id),
@@ -1077,13 +1077,13 @@ export default class Popup
                                 similarPanel.innerHTML = message.similarList(
                                     related.map((entry) => ({
                                         id: entry.id,
-                                        title: escapeHtml(entry.title),
+                                        title: entry.title,
                                         pages: entry.pages
                                     })));
                                 wireSimilarControls();
                             } catch (error) {
                                 similarPanel.innerHTML = message.similarError(
-                                    "Could not load similar galleries: " + escapeHtml(String(error && error.message ? error.message : error)));
+                                    "Could not load similar galleries: " + String(error && error.message ? error.message : error));
                             }
                         });
                     }
@@ -1150,12 +1150,12 @@ export default class Popup
                 tmpName = card.title.trim();
             }
             titleById[card.id] = tmpName;
-            finalHtml += '<input id="' + card.id + '" type="checkbox"/>' + escapeHtml(tmpName) + '<br/>';
+            finalHtml += '<input id="' + escapeHtml(card.id) + '" type="checkbox"/>' + escapeHtml(tmpName) + '<br/>';
             const rec = history[toGalleryKey(card.id, pageSite)];
             if (rec) {
-                finalHtml += '<small class="nhdwAlready" id="done_' + card.id + '">&#10003; Already downloaded: '
+                finalHtml += '<small class="nhdwAlready" id="done_' + escapeHtml(card.id) + '">&#10003; Already downloaded: '
                     + escapeHtml(rec.filename)
-                    + ' <a href="#" class="nhdwRedl" id="redl_' + card.id + '">Download anyway</a></small><br/>';
+                    + ' <a href="#" class="nhdwRedl" id="redl_' + escapeHtml(card.id) + '">Download anyway</a></small><br/>';
             }
             allIds.push(card.id);
         }

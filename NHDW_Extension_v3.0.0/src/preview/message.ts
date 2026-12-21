@@ -7,6 +7,12 @@ import { classifyError, escapeHtml, errorMessage } from "../utils/utils";
 
 export module message
 {
+    // Escaping contract: every helper below escapes ALL interpolated text
+    // with escapeHtml(). Callers pass RAW text (never pre-escaped); the one
+    // intentional exception is the downloadInfo extras.sideHtml slot, which
+    // is caller-built markup. Gallery titles come from third-party sites
+    // and failed-gallery records from storage, so both are untrusted input
+    // to these privileged extension pages.
     // API key gate, shown on the first popup open when no key is stored and
     // the user has not declined one yet. Two explicit exits keep the mode
     // boundary visible: "Submit key" (API key mode) or "Continue without API
@@ -50,14 +56,14 @@ export module message
     }
     
     export function downloadProgress(status: string, doujinshiName: string, progress: number, retry?: string, queued: number = 0, paused: boolean = false): string {
-        const retryHtml = retry ? '<br/><small>Retrying (' + retry + ')...</small>' : '';
+        const retryHtml = retry ? '<br/><small>Retrying (' + escapeHtml(retry) + ')...</small>' : '';
         const queueHtml = queued > 0
             ? '<br/><small>' + queued + ' download' + (queued === 1 ? '' : 's') + ' queued.</small><br/><input type="button" id="buttonClearQueue" value="Clear queue"/>'
             : '';
         const pauseHtml = paused
             ? '<br/><b>Paused.</b> Completed pages are kept for this browser session.<br/><input type="button" id="buttonResume" value="Resume current"/>'
             : '<br/><input type="button" id="buttonPause" value="Pause current"/>';
-        return `${status} ${doujinshiName}, please wait...${retryHtml}${queueHtml}${pauseHtml}<br/><progress max="100" id="progressBar" value="${progress}"></progress><br/><br/><input type="button" id="buttonBack" value="Cancel current"/>`;
+        return `${escapeHtml(status)} ${escapeHtml(doujinshiName)}, please wait...${retryHtml}${queueHtml}${pauseHtml}<br/><progress max="100" id="progressBar" value="${escapeHtml(String(progress))}"></progress><br/><br/><input type="button" id="buttonBack" value="Cancel current"/>`;
     }
     
     export function invalidPage(): string {
@@ -65,11 +71,11 @@ export module message
     }
     
     export function errorDownload(error: string): string {
-        return 'An error occured while downloading the doujinshi: <b>' + error + '</b>';
+        return 'An error occured while downloading the doujinshi: <b>' + escapeHtml(errorMessage(error)) + '</b>';
     }
     
     export function errorOther(status: number, statusText: string): string {
-        return `An unexpected error occured (Code ${status}: ${statusText}).`;
+        return `An unexpected error occured (Code ${status}: ${escapeHtml(statusText)}).`;
     }
 
     // Shown when the open tab does not yet contain gallery JSON and the
@@ -125,7 +131,7 @@ export module message
         return '<small>Reading the series... ' + found + ' part' + (found === 1 ? '' : 's') + ' found so far.</small>';
     }
 
-    // Entries carry pre-escaped titles. `done` rows are already in the
+    // Entries carry RAW titles (escaped here). `done` rows are already in the
     // download history and start unticked; `current` is the open comic.
     export function seriesList(entries: Array<{ id: string; title: string; pages: number; done: boolean; current: boolean; note: string }>, warnings: string[]): string {
         let html = '';
@@ -136,7 +142,7 @@ export module message
         entries.forEach((entry, index) => {
             html += '<div class="similarRow">' +
                 '<label><input type="checkbox" class="seriesItem" data-id="' + escapeHtml(entry.id) + '"' + (entry.done ? '' : ' checked') + '> ' +
-                (index + 1) + '. ' + entry.title +
+                (index + 1) + '. ' + escapeHtml(entry.title) +
                 (entry.pages > 0 ? ' <small>(' + entry.pages + 'p)</small>' : '') +
                 (entry.current ? ' <small>(open now)</small>' : '') +
                 (entry.done ? ' <small class="nhdwAlready">&#10003; downloaded</small>' : '') +
@@ -160,21 +166,21 @@ export module message
             return host ? host[1] : origin;
         }).join(", ");
         return '<b>New nhentai image hosts</b><br/>' +
-            '<small>nhentai now serves images from ' + list + '. Downloads keep working on the current hosts.</small><br/>' +
+            '<small>nhentai now serves images from ' + escapeHtml(list) + '. Downloads keep working on the current hosts.</small><br/>' +
             '<input type="button" id="buttonGrantCdn" value="Grant image host access"/>';
     }
     
     export function downloadInfo(title: string, nbOfPages: number, extension: string, selectedFormat: string, alreadyNote?: string, bookmarked: boolean = false, extras: { notice?: string; sideTitle?: string; sideHtml?: string } = {}): string {
         const selected = (value: string) => value === selectedFormat ? ' selected' : '';
         const historyNote = alreadyNote
-            ? '<small id="singleHistoryInfo" class="nhdwAlready">&#10003; Already downloaded: ' + alreadyNote + '</small><br/>'
+            ? '<small id="singleHistoryInfo" class="nhdwAlready">&#10003; Already downloaded: ' + escapeHtml(alreadyNote) + '</small><br/>'
             : '<small id="singleHistoryInfo" class="nhdwAlready"></small>';
         // A single-title click is always explicit, so already-downloaded titles
         // are NOT auto-skipped here; the button label makes the override clear.
         const buttonLabel = alreadyNote ? 'Download again' : 'Download';
         return '<div class="popupColumns">' +
             '<div class="popupColumn">' +
-            '<h3>' + title + '</h3>' +
+            '<h3>' + escapeHtml(title) + '</h3>' +
             '<div>(' + nbOfPages + ' pages)</div>' +
             (extras.notice ? '<div class="nhdwSeriesWarning"><small>&#9888; ' + escapeHtml(extras.notice) + '</small></div>' : '') +
             '<br/>' +
@@ -185,7 +191,7 @@ export module message
             '<option value="raw"' + selected('raw') + '>Raw images</option>' +
             '</select><br/>' +
             historyNote +
-            'Downloads/<input type="text" id="path"/>' + extension + '<br/><br/>' +
+            'Downloads/<input type="text" id="path"/>' + escapeHtml(extension) + '<br/><br/>' +
             '<input type="button" id="button" value="' + buttonLabel + '" autofocus/> ' +
             bookmarkButtonHtml('buttonBookmark', '', bookmarked) + ' ' +
             '<input type="button" id="buttonSaveOffline" value="Save offline" title="Save this title with list-mode settings. Hold Alt to open the existing download form."/>' +
@@ -211,7 +217,7 @@ export module message
         html += '<div class="listOptionRow"><label for="listFormat">Format</label>' +
             '<select id="listFormat">';
         for (const format of DOWNLOAD_FORMATS) {
-            html += '<option value="' + format + '"' + selected(format) + '>' + formatLabel(format) + '</option>';
+            html += '<option value="' + escapeHtml(format) + '"' + selected(format) + '>' + escapeHtml(formatLabel(format)) + '</option>';
         }
         html += '</select></div>';
         html += '<div class="listOptionRow"><label for="listOutputMode">Output</label>' +
@@ -222,13 +228,13 @@ export module message
         html += '<div class="listOptionRow"><label class="listInline" for="listMasterFolder">' +
             '<input type="checkbox" id="listMasterFolder"' + (settings.masterFolder ? ' checked' : '') + '/> ' +
             'Put everything in the ' +
-            (settings.masterFolderName === "" ? 'master folder' : 'Downloads/' + settings.masterFolderName + '/ folder') +
+            (settings.masterFolderName === "" ? 'master folder' : 'Downloads/' + escapeHtml(settings.masterFolderName) + '/ folder') +
             '</label></div>';
         html += '<small id="listRawNote" class="listNote"' + (settings.format === "raw" ? '' : ' hidden') + '>' +
             'Raw is still under test: it writes loose images into one folder per title and always behaves as separate files.' +
             '</small>';
         html += '<div id="batchNameRow" class="listOptionRow"' + (effective === "batch" ? '' : ' hidden') + '>' +
-            'Downloads/<input type="text" id="path"/><span id="batchExtension">' + formatExtension(settings.format) + '</span></div>';
+            'Downloads/<input type="text" id="path"/><span id="batchExtension">' + escapeHtml(formatExtension(settings.format)) + '</span></div>';
         html += '<div id="listNamePreview" class="listPreview"></div>';
         html += '</div>';
         return html;
@@ -246,7 +252,7 @@ export module message
     }
 
     export function similarError(message: string): string {
-        return '<small>' + message + '</small><br/>' + similarIntro();
+        return '<small>' + escapeHtml(message) + '</small><br/>' + similarIntro();
     }
 
     // Bookmark toggle button for the panel surfaces (single-title preview and
@@ -257,22 +263,22 @@ export module message
     export function bookmarkButtonHtml(id: string, extraClass: string, on: boolean, dataId: string = ""): string {
         const presentation = bookmarkTogglePresentation(on);
         return '<input type="button"' +
-            (id !== '' ? ' id="' + id + '"' : '') +
-            ' class="' + presentation.className + (extraClass !== '' ? ' ' + extraClass : '') + '"' +
-            (dataId !== '' ? ' data-id="' + dataId + '"' : '') +
-            ' value="' + presentation.label + '"' +
-            ' title="' + presentation.title + '"/>';
+            (id !== '' ? ' id="' + escapeHtml(id) + '"' : '') +
+            ' class="' + escapeHtml(presentation.className) + (extraClass !== '' ? ' ' + escapeHtml(extraClass) : '') + '"' +
+            (dataId !== '' ? ' data-id="' + escapeHtml(dataId) + '"' : '') +
+            ' value="' + escapeHtml(presentation.label) + '"' +
+            ' title="' + escapeHtml(presentation.title) + '"/>';
     }
 
-    // Checkbox list of related galleries. Entries carry pre-escaped titles;
+    // Checkbox list of related galleries. Entries carry RAW titles (escaped here);
     // data-id links each checkbox back to its gallery id, and each row carries
     // its own bookmark toggle.
     export function similarList(entries: Array<{ id: string; title: string; pages: number }>): string {
         let html = '<div class="similarList">';
         for (const entry of entries) {
             html += '<div class="similarRow">' +
-                '<label><input type="checkbox" class="similarItem" data-id="' + entry.id + '" checked> ' +
-                entry.title +
+                '<label><input type="checkbox" class="similarItem" data-id="' + escapeHtml(entry.id) + '" checked> ' +
+                escapeHtml(entry.title) +
                 (entry.pages > 0 ? ' <small>(' + entry.pages + 'p)</small>' : '') +
                 '</label>' +
                 bookmarkButtonHtml('', 'similarBookmark', false, entry.id) +
@@ -393,7 +399,7 @@ export module message
         const queueHtml = queued > 0
             ? '<br/><small>' + queued + ' download' + (queued === 1 ? '' : 's') + ' queued.</small><br/><input type="button" id="buttonClearQueue" value="Clear queue"/>'
             : '';
-        return 'Gallery ' + current + ' of ' + total + ': ' + stage + ' ' + galleryName +
+        return 'Gallery ' + current + ' of ' + total + ': ' + escapeHtml(stage) + ' ' + escapeHtml(galleryName) +
             '...<br/><progress max="100" id="progressBar" value="' + Math.round(current / total * 100) + '"></progress>' +
             queueHtml + '<br/><br/><input type="button" id="buttonBack" value="Cancel current"/>';
     }

@@ -1229,8 +1229,31 @@ function readDownloadOptionsWithDestination(callback: (options: any) => void) {
 // message channel closed before a response was received" for every progress
 // tick. Broadcasts (updateProgress/downloadError/batchProgress/batchSummary)
 // also reach the popup directly, so the worker must NOT relay them back.
+// Relay validation for saveDownload/recordDownloadName: the worker performs
+// the actual browser download for messages claiming to come from the
+// offscreen document, so it re-checks the URL scheme and filename instead of
+// trusting the caller. Legitimate saves are extension blob URLs (zip/pdf/
+// chapters) or the original HTTPS CDN URL (raw mode); filenames are the
+// already-sanitized artifact names (relative, forward-slash folders only).
+function isSafeDownloadUrl(url: string): boolean {
+    return /^blob:(?:chrome-extension|moz-extension):\/\//i.test(url) || /^https:\/\//i.test(url);
+}
+
+function isSafeDownloadFilename(filename: string): boolean {
+    return typeof filename === "string" && filename !== "" && filename.length <= 1024
+        && !/[\u0000-\u001f\u007f\\]/.test(filename)
+        && filename.charAt(0) !== "/"
+        && !/^[A-Za-z]:/.test(filename)
+        && filename.split("/").indexOf("..") === -1;
+}
+
 function handleOffscreenMessage(request: any, sendResponse: (response: any) => void): boolean {
     if (request.action === "saveDownload") {
+        if (typeof request.url !== "string" || !isSafeDownloadUrl(request.url)
+            || !isSafeDownloadFilename(request.filename)) {
+            sendResponse({ result: false, error: "Invalid download URL or filename." });
+            return false;
+        }
         if (request.requireCompletion === true && !completionTrackingAvailable()) {
             sendResponse({ result: false, error: "Browser download completion tracking is unavailable." });
             return false;
@@ -1294,7 +1317,7 @@ function handleOffscreenMessage(request: any, sendResponse: (response: any) => v
         // event fires for every download in the profile), so the mapping is
         // recorded to keep their title-based name stable too.
         try {
-            if (typeof request.filename === "string" && request.filename !== "") {
+            if (isSafeDownloadFilename(request.filename) && isSafeDownloadUrl(String(request.url || ""))) {
                 recordDownloadRequest(String(request.url), request.filename);
             }
         } catch (_) { /* bookkeeping must never break the save */ }
@@ -1319,6 +1342,14 @@ function handleOffscreenMessage(request: any, sendResponse: (response: any) => v
     if (request.action === "fetchUrlInTab") {
         // Same idea for page text (gallery API / listing pages), so the batch
         // can reuse the user tab's Cloudflare clearance for unresolved ids.
+        // Re-validate here, mirroring fetchUrlFromTab: this injects a
+        // credentialed MAIN-world fetch into the chosen tab, so only
+        // nhentai.net page text may ride on it - never a caller-supplied URL.
+        if (typeof request.tabId !== "number" || typeof request.url !== "string"
+            || !/^https:\/\/nhentai\.net(?:\/|$)/i.test(request.url)) {
+            sendResponse(null);
+            return false;
+        }
         executeInTab(request.tabId, fetchUrlInPage, [request.url], "MAIN")
             .then((result: any) => sendResponse(result));
         return true;
