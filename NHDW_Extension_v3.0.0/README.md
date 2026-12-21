@@ -26,6 +26,18 @@ npm run test:smoke
 npm run test:e2e  # offline window-less harnesses against the built bundles
 ```
 
+## Redraw slot integration
+
+The Library → Settings → Redraw panel configures the standalone Redraw slot,
+checks its health route, and accepts an explicitly selected image and approved
+mask. Upload begins only after clicking **Redraw selected image**. The extension
+sends an optional token only as `X-Redraw-Token`, validates the PNG response,
+and downloads a new `.redrawn.png` file without replacing the source. It does
+not discover or upload page images automatically. The default slot port is
+5010 on loopback; the server contract and launch instructions are in Dionysus
+`workbench/projects/redraw-harness/INTEGRATION.md`. The slot itself connects to
+the configured inpaint backend; KoboldCpp is not called directly by the extension.
+
 ## Translator Web UI / API slot
 
 Open **Library → Settings → Translator** and paste the separate Translator Web UI
