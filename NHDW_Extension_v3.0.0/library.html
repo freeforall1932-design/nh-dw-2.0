@@ -203,8 +203,8 @@
       </div>
       <p id="librarianStatus" class="hint" role="status" aria-live="polite">No Librarian URL saved.</p>
       <h2 id="redrawHeading">Redraw</h2>
-      <p class="hint">Connect to the standalone Redraw slot (default port <code>5010</code> on loopback). Redraw talks to its configured inpaint backend separately. Upload happens only when you explicitly click Redraw; choose both the source image and its approved mask. The returned PNG downloads as a new file and never replaces the source.</p>
-      <label for="redrawUrl">Redraw slot URL <input id="redrawUrl" type="url" placeholder="Paste local Redraw slot URL" autocomplete="off" spellcheck="false"></label>
+      <p class="hint">Connect to the standalone Redraw slot (default port <code>5010</code> on loopback). Redraw talks to its configured inpaint backend separately. Upload happens only when you explicitly click Redraw; choose both the source image and your approved mask (grayscale white or RGBA alpha marks editable pixels). Masks are not generated automatically. The slot uses its context_px=64, margin_px=0, feather_px=0 defaults. The returned PNG downloads as a new file and never replaces the source.</p>
+      <label for="redrawUrl">Redraw slot URL <input id="redrawUrl" type="url" placeholder="http&#58;//127.0.0.1:5010" autocomplete="off" spellcheck="false"></label>
       <label for="redrawToken">Redraw token (optional) <input id="redrawToken" type="password" placeholder="Only if the slot was started with --token" autocomplete="off" spellcheck="false"></label>
       <div class="buttons">
         <button id="redrawSave" type="button">Save settings</button>

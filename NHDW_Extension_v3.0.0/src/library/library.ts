@@ -2082,8 +2082,10 @@ function wireRedraw(): void {
     const runButton = $("redrawRun") as HTMLButtonElement;
     let savedUrl = "";
     let busy = false;
+    let healthKey = "";
+    const currentHealthKey = () => { try { return normalizeRedrawUrl(urlInput.value) + "\n" + tokenInput.value.trim(); } catch (_) { return ""; } };
     const setSettings = (message: string, bad = false) => { settingsStatus.textContent = message; settingsStatus.className = bad ? "hint bad" : "hint"; };
-    const updateRun = () => { runButton.disabled = busy || !imageInput.files?.length || !maskInput.files?.length; };
+    const updateRun = () => { runButton.disabled = busy || !healthKey || healthKey !== currentHealthKey() || !imageInput.files?.length || !maskInput.files?.length; };
     try {
         chrome.storage.local.get({ [REDRAW_URL_STORAGE]: "", [REDRAW_TOKEN_STORAGE]: "", [REDRAW_TOKEN_URL_STORAGE]: "" }, (data: any) => {
             try {
@@ -2096,35 +2098,44 @@ function wireRedraw(): void {
         });
     } catch (_) { /* session entry remains available */ }
     urlInput.addEventListener("input", () => {
+        healthKey = "";
         try { if (normalizeRedrawUrl(urlInput.value) !== savedUrl) tokenInput.value = ""; } catch (_) { tokenInput.value = ""; }
-        setSettings(urlInput.value.trim() === savedUrl ? "Saved Redraw settings." : "Unsaved Redraw settings.");
+        setSettings(urlInput.value.trim() === savedUrl ? "Saved Redraw settings. Test the connection before running." : "Unsaved Redraw settings."); updateRun();
     });
+    tokenInput.addEventListener("input", () => { healthKey = ""; updateRun(); setSettings("Token changed. Test the connection before running."); });
     $("redrawSave").addEventListener("click", () => {
         try {
             const url = normalizeRedrawUrl(urlInput.value);
             const token = tokenInput.value.trim();
-            if (token.length > 2048 || /[^\\x20-\\x7e]/.test(token)) throw new Error("Redraw token must be printable ASCII (up to 2048 characters).");
+            if (token.length > 2048 || /[^\x20-\x7e]/.test(token)) throw new Error("Redraw token must be printable ASCII (up to 2048 characters).");
             chrome.storage.local.set({ [REDRAW_URL_STORAGE]: url, [REDRAW_TOKEN_STORAGE]: token, [REDRAW_TOKEN_URL_STORAGE]: token ? url : "" }, () => {
                 if (chrome.runtime?.lastError) { setSettings("Could not save Redraw settings.", true); return; }
-                savedUrl = url; setSettings(url ? "Redraw URL and token saved locally." : "Redraw settings cleared.");
+                savedUrl = url; healthKey = ""; updateRun(); setSettings(url ? "Redraw URL and token saved locally. Test the connection before running." : "Redraw settings cleared.");
             });
         } catch (error) { setSettings(error instanceof Error ? error.message : "Invalid Redraw settings.", true); }
     });
     $("redrawClear").addEventListener("click", () => {
         urlInput.value = ""; tokenInput.value = "";
+        healthKey = ""; updateRun();
         chrome.storage.local.set({ [REDRAW_URL_STORAGE]: "", [REDRAW_TOKEN_STORAGE]: "", [REDRAW_TOKEN_URL_STORAGE]: "" }, () => { savedUrl = ""; setSettings("Redraw settings cleared."); });
     });
     $("redrawTest").addEventListener("click", () => {
         try {
             const url = normalizeRedrawUrl(urlInput.value); const token = tokenInput.value.trim();
-            setSettings("Checking Redraw slot…");
-            void probeRedraw(url, token, window.fetch.bind(window)).then((result) => setSettings("Connected to RedrawHarness v" + result.version + "."))
-                .catch((error) => setSettings(error instanceof Error ? error.message : "Redraw connection failed.", true));
+            healthKey = ""; updateRun(); setSettings("Checking Redraw slot…");
+            void probeRedraw(url, token, window.fetch.bind(window)).then((result) => {
+                if (currentHealthKey() !== url + "\n" + token) return;
+                healthKey = url + "\n" + token; setSettings("Connected to RedrawHarness v" + result.version + ". Redraw is ready."); updateRun();
+            }).catch((error) => {
+                if (currentHealthKey() !== url + "\n" + token) return;
+                healthKey = ""; updateRun(); setSettings(error instanceof Error ? error.message : "Redraw connection failed.", true);
+            });
         } catch (error) { setSettings(error instanceof Error ? error.message : "Enter a valid Redraw URL.", true); }
     });
     imageInput.addEventListener("change", updateRun); maskInput.addEventListener("change", updateRun);
     runButton.addEventListener("click", () => {
         if (busy) return;
+        if (!healthKey || healthKey !== currentHealthKey()) { runStatus.textContent = "Test the Redraw connection successfully before submitting files."; updateRun(); return; }
         const image = imageInput.files?.[0]; const mask = maskInput.files?.[0];
         if (!image || !mask) return;
         let url = "";
@@ -2133,7 +2144,7 @@ function wireRedraw(): void {
         busy = true; updateRun(); runStatus.textContent = "Uploading the selected image and mask to Redraw…";
         void redrawImage(url, image, mask, tokenInput.value.trim(), window.fetch.bind(window)).then((blob) => {
             const objectUrl = URL.createObjectURL(blob); const anchor = document.createElement("a");
-            anchor.href = objectUrl; anchor.download = (image.name.replace(/\\.[^.]*$/, "") || "image") + ".redrawn.png";
+            anchor.href = objectUrl; anchor.download = (image.name.replace(/\.[^.]*$/, "") || "image") + ".redrawn.png";
             document.body.appendChild(anchor); anchor.click(); anchor.remove(); window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
             runStatus.textContent = "Redraw finished. The PNG was downloaded as a new file; the source remains unchanged.";
         }).catch((error) => { runStatus.textContent = error instanceof Error ? error.message : "Redraw failed."; })

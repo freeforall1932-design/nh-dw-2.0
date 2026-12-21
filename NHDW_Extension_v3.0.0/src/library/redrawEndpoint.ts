@@ -25,7 +25,16 @@ function headers(token: string): HeadersInit { return token ? { "X-Redraw-Token"
 async function responseError(response: Response): Promise<Error> {
     let detail = "";
     try { const data = await response.clone().json(); if (data && typeof data.error === "string") detail = data.error; } catch (_) { /* non-JSON server response */ }
-    return new Error(detail || ("Redraw request failed (HTTP " + response.status + ")."));
+    if (detail) return new Error(detail);
+    const statusMessages: Record<number, string> = {
+        400: "Redraw rejected the image or mask (missing, invalid, or empty mask).",
+        401: "Redraw rejected the token. Check the saved Redraw token.",
+        413: "The upload exceeds Redraw's 64 MB limit.",
+        422: "Redraw refused the result because the preservation check failed.",
+        502: "Redraw could not reach its inpaint backend or the backend failed.",
+        500: "Redraw encountered an unexpected server error.",
+    };
+    return new Error(statusMessages[response.status] || ("Redraw request failed (HTTP " + response.status + ")."));
 }
 
 export async function probeRedraw(base: string, token = "", fetchImpl: RedrawFetch = fetch): Promise<{ version: string; slot: "redraw" }> {
