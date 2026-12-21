@@ -202,6 +202,20 @@
         <button id="librarianClear" type="button" class="secondary" disabled>Clear</button>
       </div>
       <p id="librarianStatus" class="hint" role="status" aria-live="polite">No Librarian URL saved.</p>
+      <h2 id="redrawHeading">Redraw</h2>
+      <p class="hint">Connect to the standalone Redraw slot (default port <code>5010</code> on loopback). Redraw talks to its configured inpaint backend separately. Upload happens only when you explicitly click Redraw; choose both the source image and its approved mask. The returned PNG downloads as a new file and never replaces the source.</p>
+      <label for="redrawUrl">Redraw slot URL <input id="redrawUrl" type="url" placeholder="Paste local Redraw slot URL" autocomplete="off" spellcheck="false"></label>
+      <label for="redrawToken">Redraw token (optional) <input id="redrawToken" type="password" placeholder="Only if the slot was started with --token" autocomplete="off" spellcheck="false"></label>
+      <div class="buttons">
+        <button id="redrawSave" type="button">Save settings</button>
+        <button id="redrawTest" type="button" class="secondary">Test connection</button>
+        <button id="redrawClear" type="button" class="secondary">Clear</button>
+      </div>
+      <p id="redrawSettingsStatus" class="hint" role="status" aria-live="polite">No Redraw URL saved.</p>
+      <label for="redrawImageFile">Image to redraw <input id="redrawImageFile" type="file" accept="image/*"></label>
+      <label for="redrawMaskFile">Approved mask (white/alpha = editable) <input id="redrawMaskFile" type="file" accept="image/png,image/*"></label>
+      <div class="buttons"><button id="redrawRun" type="button" disabled>Redraw selected image</button></div>
+      <p id="redrawRunStatus" class="hint" role="status" aria-live="polite">Choose an image and a mask. Nothing is uploaded until you click Redraw.</p>
       <h2>Watches</h2>
       <p class="hint">A watch is a saved tag combination (e.g. vanilla + english) with a one-click refresh: it walks each tag's newest listings on the source's documented API — sequentially, one page at a time, politely rate-limited — and stops at the first title the index already knows, merging only genuinely new titles. New titles carry a NEW badge in Browse until you clear them. Refreshes never run in parallel, and a rate limit stops the refresh with words instead of retrying.</p>
       <label>Source <select id="watchSource"></select></label>
