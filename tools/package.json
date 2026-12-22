@@ -1,0 +1,12 @@
+{
+  "name": "nhdw-tools",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline maintenance tools for the NHDW repository. No runtime dependencies; run with Node.js.",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node test-find-site-references.js && node test-capture-site-structure.js && node indexer/test-crawl.js"
+  }
+}

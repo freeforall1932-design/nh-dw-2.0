@@ -25,11 +25,10 @@ function readMaybeGzip(path) {
 }
 
 function writeMaybeGzip(path, text) {
-    if (/\.gz$/i.test(path)) {
-        fs.writeFileSync(path, zlib.gzipSync(Buffer.from(text, 'utf8')));
-    } else {
-        fs.writeFileSync(path, text, 'utf8');
-    }
+    const data = /\.gz$/i.test(path) ? zlib.gzipSync(Buffer.from(text, 'utf8')) : Buffer.from(text, 'utf8');
+    const tmp = path + '.tmp';
+    fs.writeFileSync(tmp, data);
+    fs.renameSync(tmp, path);
 }
 
 /** Minimal §2 parse — same rules as the extension's parseIndexText. */

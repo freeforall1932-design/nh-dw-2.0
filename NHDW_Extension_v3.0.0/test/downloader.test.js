@@ -20,7 +20,7 @@ const gallery = {
 function makePageBytes(...markerBytes) {
     const buf = new Uint8Array(2000);
     buf.fill(0x00);  // zero-fill the rest
-    for (let i = 0; i < markerBytes.length && i < 10; i++) {
+    for (let i = 0; i < markerBytes.length && i < 16; i++) {
         buf[i] = markerBytes[i];
     }
     return buf;
@@ -28,7 +28,7 @@ function makePageBytes(...markerBytes) {
 
 const pageBytes = [
     makePageBytes(0xff, 0xd8, 0xff, 0xe0),  // JPEG header
-    makePageBytes(0x89, 0x50, 0x4e, 0x47, 0x0a),  // PNG header
+    makePageBytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a),  // PNG header
     makePageBytes(0xff, 0xd8, 0xff, 0xe1)  // JPEG header
 ];
 
@@ -194,7 +194,7 @@ describe('Downloader (zip mode)', () => {
                 return Promise.resolve(new Response(ggText, { status: 200 }));
             }
             attempted.push(String(url));
-            return Promise.resolve(new Response(makePageBytes(0x52, 0x49, 0x46, 0x46), { status: 200 }));
+            return Promise.resolve(new Response(makePageBytes(0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50), { status: 200 }));
         };
 
         try {
@@ -313,6 +313,27 @@ describe('Downloader (zip mode)', () => {
         assert.ok(error !== null, 'an error must be reported');
         assert.ok(/response too small/.test(error), 'the error must mention the size: ' + error);
     });
+
+    it('rejects HTML served with an image content-type (magic-byte check)', async () => {
+        // A broken mirror answers 200 + image/jpeg with a body well over
+        // minImageBytes, but the body is an HTML challenge page: only the
+        // leading-byte signature check can catch this.
+        chrome = makeChromeStub('zip', '1');
+        globalThis.chrome = chrome;
+        const html = '<html><head><title>Just a moment...</title></head><body>' + 'x'.repeat(2000) + '</body></html>';
+        globalThis.fetch = () => Promise.resolve(new Response(html, {
+            status: 200,
+            headers: { 'Content-Type': 'image/jpeg' }
+        }));
+
+        let error = null;
+        const downloader = new Downloader(gallery, 'Downloads/Test', (e) => { error = e; }, () => {}, 'Test', new JSZip(), 'Downloads/Test');
+        downloader.revokeObjectUrlDelayMs = 10;
+        downloader.retryBackoffMs = 0;
+        await assert.rejects(downloader.startAsync());
+        assert.ok(error !== null, 'an error must be reported');
+        assert.ok(/not a recognized image/.test(error), 'the error must mention the header rejection: ' + error);
+    });
 });
 
 describe('Downloader (raw mode)', () => {
@@ -369,7 +390,7 @@ describe('Downloader (raw mode)', () => {
             attempted.push(String(url));
             // First server answers an HTML error page: the alternate must be used.
             if (attempted.length === 1) return Promise.resolve(new Response('<html>blocked</html>', { status: 200, headers: { 'content-type': 'text/html' } }));
-            return Promise.resolve(new Response(makePageBytes(0x00, 0x00, 0x00, 0x1c), { status: 200, headers: { 'content-type': 'image/avif' } }));
+            return Promise.resolve(new Response(makePageBytes(0x00, 0x00, 0x00, 0x1c, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66), { status: 200, headers: { 'content-type': 'image/avif' } }));
         };
         const hitomiGallery = {
             id: 4203493, media_id: '4203493', site: 'hitomi',
@@ -1010,7 +1031,7 @@ describe('Downloader (tab image fetch)', () => {
         const fetches = [];
         globalThis.fetch = (url, init) => {
             fetches.push({ url: String(url), credentials: init && init.credentials, inTab: calls.length > 0 && globalThis.location && globalThis.location.hostname === 'hitomi.la' });
-            return Promise.resolve(new Response(makePageBytes(0, 0, 0, 0x1c), { status: 200, headers: { 'content-type': 'image/avif' } }));
+            return Promise.resolve(new Response(makePageBytes(0, 0, 0, 0x1c, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66), { status: 200, headers: { 'content-type': 'image/avif' } }));
         };
         try {
             const downloader = new Downloader(fx.gallery, 'H', () => {}, () => {}, 'H', new JSZip(), 'H');
@@ -1033,7 +1054,7 @@ describe('Downloader (tab image fetch)', () => {
         const fetches = [];
         globalThis.fetch = (url) => {
             fetches.push(String(url));
-            return Promise.resolve(new Response(makePageBytes(0, 0, 0, 0x1c), { status: 200, headers: { 'content-type': 'image/avif' } }));
+            return Promise.resolve(new Response(makePageBytes(0, 0, 0, 0x1c, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66), { status: 200, headers: { 'content-type': 'image/avif' } }));
         };
         try {
             const downloader = new Downloader(fx.gallery, 'H', () => {}, () => {}, 'H', new JSZip(), 'H');

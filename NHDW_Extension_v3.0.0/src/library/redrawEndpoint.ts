@@ -22,6 +22,24 @@ export function normalizeRedrawUrl(raw: unknown): string {
 
 function headers(token: string): HeadersInit { return token ? { "X-Redraw-Token": token } : {}; }
 
+export const REDRAW_PROBE_TIMEOUT_MS = 15000;
+export const REDRAW_TIMEOUT_MS = 120000;
+
+async function fetchWithTimeout(fetchImpl: RedrawFetch, url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        return await fetchImpl(url, Object.assign({}, init, { signal: controller.signal }));
+    } catch (error) {
+        if (controller.signal.aborted) {
+            throw new Error("Redraw request timed out after " + Math.round(timeoutMs / 1000) + " seconds.");
+        }
+        throw error;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 async function responseError(response: Response): Promise<Error> {
     let detail = "";
     try { const data = await response.clone().json(); if (data && typeof data.error === "string") detail = data.error; } catch (_) { /* non-JSON server response */ }
@@ -37,10 +55,10 @@ async function responseError(response: Response): Promise<Error> {
     return new Error(statusMessages[response.status] || ("Redraw request failed (HTTP " + response.status + ")."));
 }
 
-export async function probeRedraw(base: string, token = "", fetchImpl: RedrawFetch = fetch): Promise<{ version: string; slot: "redraw" }> {
+export async function probeRedraw(base: string, token = "", fetchImpl: RedrawFetch = fetch, timeoutMs: number = REDRAW_PROBE_TIMEOUT_MS): Promise<{ version: string; slot: "redraw" }> {
     const root = normalizeRedrawUrl(base);
     if (!root) throw new Error("Save a Redraw URL first.");
-    const response = await fetchImpl(root + "/api/extra/version", { method: "GET", headers: headers(token) });
+    const response = await fetchWithTimeout(fetchImpl, root + "/api/extra/version", { method: "GET", headers: headers(token) }, timeoutMs);
     if (!response.ok) throw await responseError(response);
     let data: any;
     try { data = await response.json(); } catch (_) { throw new Error("Redraw returned an invalid health response."); }
@@ -49,7 +67,7 @@ export async function probeRedraw(base: string, token = "", fetchImpl: RedrawFet
 }
 
 /** Submit user-selected files. Output is a PNG Blob and is never saved over the source. */
-export async function redrawImage(base: string, image: File, mask: File, token = "", fetchImpl: RedrawFetch = fetch): Promise<Blob> {
+export async function redrawImage(base: string, image: File, mask: File, token = "", fetchImpl: RedrawFetch = fetch, timeoutMs: number = REDRAW_TIMEOUT_MS): Promise<Blob> {
     const root = normalizeRedrawUrl(base);
     if (!root) throw new Error("Save a Redraw URL first.");
     if (!(image instanceof Blob) || !(mask instanceof Blob)) throw new Error("Choose both an image and an approved mask.");
@@ -57,7 +75,7 @@ export async function redrawImage(base: string, image: File, mask: File, token =
     const body = new FormData();
     body.append("image", image, image instanceof File ? image.name : "image.png");
     body.append("mask", mask, mask instanceof File ? mask.name : "mask.png");
-    const response = await fetchImpl(root + "/api/redraw", { method: "POST", headers: headers(token), body });
+    const response = await fetchWithTimeout(fetchImpl, root + "/api/redraw", { method: "POST", headers: headers(token), body }, timeoutMs);
     if (!response.ok) throw await responseError(response);
     const type = (response.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
     if (type !== "image/png") throw new Error("Redraw returned an unexpected file type; expected image/png.");

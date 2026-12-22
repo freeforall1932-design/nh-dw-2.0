@@ -453,7 +453,7 @@ describe('Tailspace through the real download path', () => {
         it('fetches exactly the full-size pages from pics.tailspace.com and zips them in the site\'s order', async () => {
             const gallery = tailspaceSource.extractGallery(fixture('comic-101.data'));
             const attempted = [];
-            const body = { 'a1.jpg': bytes(0xff, 0xd8, 0xff), 'b2.png': bytes(0x89, 0x50, 0x4e, 0x47), 'c3.webp': bytes(0x52, 0x49, 0x46, 0x46) };
+            const body = { 'a1.jpg': bytes(0xff, 0xd8, 0xff), 'b2.png': bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a), 'c3.webp': bytes(0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50) };
             globalThis.fetch = (url) => {
                 attempted.push(String(url));
                 const name = String(url).split('/').pop();

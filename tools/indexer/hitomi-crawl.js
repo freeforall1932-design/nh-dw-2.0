@@ -204,11 +204,10 @@ function readIds(input) {
 
 function writeOutput(outPath, text, emitFull) {
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
-    if (/\.gz$/i.test(outPath)) {
-        fs.writeFileSync(outPath, zlib.gzipSync(Buffer.from(text, 'utf8')));
-    } else {
-        fs.writeFileSync(outPath, text, 'utf8');
-    }
+    const data = /\.gz$/i.test(outPath) ? zlib.gzipSync(Buffer.from(text, 'utf8')) : Buffer.from(text, 'utf8');
+    const tmp = outPath + '.tmp';
+    fs.writeFileSync(tmp, data);
+    fs.renameSync(tmp, outPath);
     if (emitFull) {
         const fullBuilt = buildFullCatalogTextFromCompact(text);
         const fullOut = path.join(path.dirname(outPath), fullBuilt.site + '.full.jsonl');

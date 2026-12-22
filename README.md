@@ -181,7 +181,7 @@ cd NHDW_Extension_v3.0.0
 npm ci
 npm run build     # webpack -> committed js/ in the same loadable folder
 npm run package:chrome  # optional: rebuild + runtime-only ZIP in ignored dist/
-npm test          # 1098 passing unit tests (Chrome)
+npm test          # 1107 passing unit tests (Chrome)
 npm run test:smoke
 npm run test:e2e   # offline e2e suites against the built bundles
 npm audit
@@ -192,7 +192,7 @@ For Firefox:
 cd NHDW_Firefox_v1.0.0
 npm ci
 npm run build     # webpack -> js/
-npm test          # 920 passing unit tests (Firefox)
+npm test          # 921 passing unit tests (Firefox)
 npm run test:smoke
 npm run test:e2e
 ```

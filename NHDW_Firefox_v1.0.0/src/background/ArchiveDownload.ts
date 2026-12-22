@@ -309,7 +309,7 @@ export async function fetchArchiveBytes(
     } finally {
         try { reader.releaseLock(); } catch (_) {}
     }
-    const blob = new Blob(chunks, { type: "application/zip" });
+    const blob = new Blob(chunks as BlobPart[], { type: "application/zip" });
     await validateArchive(blob, limits, deps.expectedImageCount, deps.signal);
     return blob;
 }

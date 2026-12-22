@@ -96,3 +96,6 @@ captures/
 # source. `tools/indexer/indexes/` is the agreed drop folder; force-add a
 # small index only if it is worth keeping in history.
 tools/indexer/indexes/
+
+# Atomic-write staging files from tools/indexer (renamed over their target)
+*.tmp

@@ -36,6 +36,7 @@
         "src/library/hitomiBridge.ts",
         "src/library/fullCatalogExport.ts",
         "src/library/translatorEndpoint.ts",
+        "src/library/redrawEndpoint.ts",
         "src/library/webUiApi.ts",
         "src/library/translatorJobs.ts",
         "src/library/librarianEndpoint.ts",

@@ -34,7 +34,7 @@ function latin1Bytes(text: string): Uint8Array {
     return bytes;
 }
 
-function concat(parts: Uint8Array[]): Uint8Array {
+function concat(parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
     let total = 0;
     for (const part of parts) {
         total += part.length;
@@ -105,7 +105,7 @@ function pad10(value: number): string {
 // Assemble the final PDF. Pages appear in the order of the given array; page
 // size equals the image size in points (1 px = 1 pt keeps the archive compact
 // and readers scale to fit anyway).
-export function buildPdfDocument(images: PdfImage[]): Uint8Array {
+export function buildPdfDocument(images: PdfImage[]): Uint8Array<ArrayBuffer> {
     if (!images || images.length === 0) {
         throw new Error("Cannot build a PDF with no pages.");
     }

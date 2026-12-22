@@ -172,7 +172,10 @@ function makeFsIo(outDir, fsImpl) {
             fsx.renameSync(tmp, target);
         },
         writeTagsDump(dump) {
-            fsx.writeFileSync(this.tagsPath(), JSON.stringify(dump, null, 2));
+            const target = this.tagsPath();
+            const tmp = target + '.tmp';
+            fsx.writeFileSync(tmp, JSON.stringify(dump, null, 2));
+            fsx.renameSync(tmp, target);
         },
         readTagsDump() {
             try {
@@ -190,8 +193,15 @@ function makeFsIo(outDir, fsImpl) {
         },
         writeIndex(site, text, gz) {
             const target = this.indexPath(site, false);
-            fsx.writeFileSync(target, text);
-            if (gz) fsx.writeFileSync(this.indexPath(site, true), zlib.gzipSync(Buffer.from(text, 'utf8')));
+            const tmp = target + '.tmp';
+            fsx.writeFileSync(tmp, text);
+            fsx.renameSync(tmp, target);
+            if (gz) {
+                const gzTarget = this.indexPath(site, true);
+                const gzTmp = gzTarget + '.tmp';
+                fsx.writeFileSync(gzTmp, zlib.gzipSync(Buffer.from(text, 'utf8')));
+                fsx.renameSync(gzTmp, gzTarget);
+            }
             return target;
         },
         writeFullIndex(site, text, gz) {
