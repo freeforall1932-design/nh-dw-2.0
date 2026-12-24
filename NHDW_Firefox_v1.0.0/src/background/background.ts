@@ -41,7 +41,7 @@ import { rememberFailedGalleries, forgetFailedGalleries, readPendingFailuresSett
 // on" list. The worker is its single writer because the content script and the
 // panel both mutate it. It OUTLIVES the offscreen job queue, which is
 // memory-only; bookmark rows feed the download pipeline, they never replace it.
-import { handleBookmarkMessage, markBookmarksDownloaded, markBookmarksFailed, markBookmarksDownloading } from "./bookmarkService";
+import { handleBookmarkMessage, markBookmarksDownloaded, markBookmarksFailed } from "./bookmarkService";
 import {
     EMBEDDED_UI_DEFAULT,
     EMBEDDED_UI_KEY,

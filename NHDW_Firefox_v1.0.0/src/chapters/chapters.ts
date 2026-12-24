@@ -8,7 +8,7 @@ import {
     SelfTestResult
 } from "../utils/uiSelfTest";
 import {
-    profileFor, saveProfile, forgetProfile, checkProfile, ReaderProfileMap, PROFILE_STORAGE_KEY, MAX_PROFILES
+    profileFor, saveProfile, forgetProfile, checkProfile, ReaderProfileMap, PROFILE_STORAGE_KEY
 } from "../utils/siteProfiles";
 import { normalizeFullSizeSuffix } from "../utils/universalChapter";
 
@@ -561,21 +561,6 @@ function refreshProfileHint(): void {
               ", order " + saved.order + (saved.fullSizeSuffix ? ", suffix " + saved.fullSizeSuffix : "") +
               (saved.sendReferrer ? ", sends referrer" : "") + "."
             : "No reader settings are saved for " + origin + " yet.";
-}
-/** Prefill the panel from this site's profile, without touching anything else. */
-function applyProfile(): void {
-    const saved = profileFor(profileMap, origin);
-    if (!saved) { refreshProfileHint(); return; }
-    el<HTMLInputElement>("imageSelector").value = saved.selector;
-    el<HTMLSelectElement>("imageAttribute").value = saved.attribute;
-    el<HTMLSelectElement>("pageOrder").value = saved.order;
-    el<HTMLInputElement>("fullSizeSuffix").value = saved.fullSizeSuffix;
-    el<HTMLInputElement>("sendReferrer").checked = saved.sendReferrer;
-    refreshProfileHint();
-    log("info", "profile", "Reader settings loaded for this site", {
-        origin: origin, selector: saved.selector, attribute: saved.attribute, order: saved.order,
-        suffix: saved.fullSizeSuffix || null, sendReferrer: saved.sendReferrer
-    });
 }
 function rememberSettingsHere(): void {
     if (!origin) { setStatus("Scan a source site first, so the tool knows which site to remember."); return; }

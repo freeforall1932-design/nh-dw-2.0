@@ -3,6 +3,11 @@
       "noImplicitAny": true,
       "noEmitOnError": true,
       "strictNullChecks": true,
+      "noFallthroughCasesInSwitch": true,
+      "noImplicitOverride": true,
+      "forceConsistentCasingInFileNames": true,
+      "noUnusedLocals": true,
+      "noUnusedParameters": true,
       "removeComments": true,
       "target": "ES2020",
       "moduleResolution": "node"

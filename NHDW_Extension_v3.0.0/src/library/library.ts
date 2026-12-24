@@ -62,7 +62,7 @@ import { candidateFromGalleryRow, chunkArray, SEND_CHUNK } from "./sendQueue";
 import { WATCHES_STORAGE, WATCH_AUTO_REFRESH_STORAGE, WATCH_LAST_AUTO_REFRESH_STORAGE, isAutoRefreshDue, Watch, createWatch, sanitizeWatchList } from "./watches";
 import { refreshWatch } from "./watchRefresh";
 import { dataRootStatus, DOWNLOAD_TO_ROOT_STORAGE } from "./dataRoot";
-import { DEAD_MARKS_STORAGE, mergeDeadMarks, normalizeDeadMarks, readDeadMarks, writeDeadMarks } from "./deadMarks";
+import { DEAD_MARKS_STORAGE, normalizeDeadMarks, readDeadMarks, writeDeadMarks } from "./deadMarks";
 import { buildMirrorSearchUrl } from "../utils/mirrorFallback";
 import { API_KEY_STORAGE } from "../utils/apiAuth";
 import { BYPASS_SAVE_AS_STORAGE } from "../background/downloadControl";
@@ -162,12 +162,6 @@ function buildSourceState(parsed: ParsedIndex, isSample: boolean): SourceState {
         activeChips: new Set<number>(),
         isSample,
     };
-}
-
-function totalRows(): number {
-    let total = 0;
-    for (const source of sources) total += source.rows.length;
-    return total;
 }
 
 function formatDate(unix: number): string {
@@ -276,7 +270,7 @@ function renderNotice(): void {
 function renderChips(): void {
     const sidebar = $("chipSidebar");
     sidebar.textContent = "";
-    sources.forEach((source, sourceIdx) => {
+    sources.forEach((source) => {
         const head = document.createElement("h3");
         head.textContent = source.meta.site + (source.isSample ? " · sample" : "");
         sidebar.appendChild(head);

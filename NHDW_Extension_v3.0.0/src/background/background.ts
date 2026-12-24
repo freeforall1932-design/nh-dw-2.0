@@ -42,7 +42,7 @@ import { rememberFailedGalleries, forgetFailedGalleries, readPendingFailuresSett
 // on" list. The worker is its single writer because the content script and the
 // panel both mutate it. It OUTLIVES the offscreen job queue, which is
 // memory-only; bookmark rows feed the download pipeline, they never replace it.
-import { handleBookmarkMessage, markBookmarksDownloaded, markBookmarksFailed, markBookmarksDownloading } from "./bookmarkService";
+import { handleBookmarkMessage, markBookmarksDownloaded, markBookmarksFailed } from "./bookmarkService";
 import { importVisits, listAllVisits, recordVisit, sanitizeVisitEntry, visitInputFromRequest, visitsToImport } from "../utils/visitedLog";
 import { mergeImportedWatches, sanitizeWatchList, WATCHES_STORAGE, WATCH_AUTO_REFRESH_STORAGE, WATCH_AUTO_REFRESH_ALARM, WATCH_AUTO_REFRESH_PERIOD_MIN } from "../library/watches";
 import { mergeDeadMarks, normalizeDeadMarks, DEAD_MARKS_STORAGE } from "../library/deadMarks";

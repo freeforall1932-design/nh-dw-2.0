@@ -57,7 +57,7 @@ export const hitomiSource: SiteAdapter = {
         await ensureHitomiGg(fetchImpl, Date.now(), signal);
     },
 
-    getImageUrls(mediaId: string, filename: string): string[] {
+    getImageUrls(_mediaId: string, filename: string): string[] {
         // filename is "<64-hex hash>.<avif|webp>" (see Downloader filenameParsing).
         const match = /^([0-9a-f]{64})\.(avif|webp)$/i.exec(String(filename || ""));
         if (!match) return [];

@@ -7,27 +7,6 @@
 // the gallery page's <h1>, #load_id / #load_dir hidden inputs, inline g_th JSON map,
 // and the reader page's <img id="gimg" src="https://i3.hentaifox.com/005/<media_id>/<page>.<ext>">.
 
-function extensionToTypeCode(ext: string): string {
-    const clean = String(ext || "").trim().toLowerCase().replace(/^\./, "");
-    switch (clean) {
-        case "jpg":
-        case "jpeg":
-            return "j";
-        case "png":
-            return "p";
-        case "gif":
-            return "g";
-        case "webp":
-            return "w";
-        case "bmp":
-            return "b";
-        case "avif":
-            return "a";
-        default:
-            return "j";
-    }
-}
-
 const GIMG_RE = /<img\b[^>]*id=["']gimg["'][^>]*>/i;
 const SRC_OR_DATA_SRC_RE = /(?:data-src|src)=["']([^"']+)["']/i;
 

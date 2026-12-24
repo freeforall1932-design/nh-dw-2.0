@@ -8,24 +8,6 @@
 // the inline g_th JSON map (per-page type code and dimensions), and the reader
 // page's <img id="gimg" src="https://m11.imhentai.xxx/033/<token>/<N>.<ext>">.
 
-function extensionToTypeCode(path: string): string {
-    const match = /\.([a-z0-9]+)(?:[?#]|$)/i.exec(String(path || "").trim());
-    if (!match) return "w";
-    switch (match[1].toLowerCase()) {
-        case "jpg":
-        case "jpeg":
-            return "j";
-        case "png":
-            return "p";
-        case "gif":
-            return "g";
-        case "webp":
-            return "w";
-        default:
-            return "w";
-    }
-}
-
 const GIMG_RE = /<img\b[^>]*id=["']gimg["'][^>]*>/i;
 const SRC_ATTR_RE = /src=["']([^"']+)["']/i;
 

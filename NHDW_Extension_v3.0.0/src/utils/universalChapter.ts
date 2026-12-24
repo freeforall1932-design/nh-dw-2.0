@@ -173,7 +173,7 @@ function compareSignatures(a: number[], b: number[]): number {
     return a.length - b.length;
 }
 
-function pagePreview(pages: UniversalPageReference[], strategy: PageOrderStrategy): string[] {
+function pagePreview(pages: UniversalPageReference[], _strategy: PageOrderStrategy): string[] {
     return pages.slice(0, 4).map((page, index) => {
         let tail = "";
         try {

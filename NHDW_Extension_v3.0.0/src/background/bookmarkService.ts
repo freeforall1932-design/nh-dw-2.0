@@ -33,7 +33,7 @@ import { toGalleryKey, splitGalleryKey } from "../utils/siteKeys";
 import { noteDeadCandidates } from "../library/deadMarks";
 import { TAILSPACE_SITE, isTailspaceId } from "../utils/tailspaceIds";
 import { extractTailspaceGallery, tailspaceMetadataUrl } from "../parsing/tailspaceData";
-import { historyIds, readHistory, writeHistory } from "../utils/downloadHistory";
+import { historyIds, readHistory } from "../utils/downloadHistory";
 import { fetchGalleryViaTab, getActiveNhentaiTabId } from "../preview/activeTabGallery";
 
 // Reconciliation runs once per worker lifetime, exactly like getQueueState()
