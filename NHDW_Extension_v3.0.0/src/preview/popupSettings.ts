@@ -21,7 +21,7 @@ import {
     normalizeFormat,
     resolveListFormat,
     normalizeOutputMode
-} from "../utils/downloadFormats";
+} from "../shared/utils/downloadFormats";
 
 const TEMPLATE_LABELS: Record<string, string> = {
     pretty: "Pretty title (short)",

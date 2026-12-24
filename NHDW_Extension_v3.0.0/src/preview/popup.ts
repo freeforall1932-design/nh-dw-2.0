@@ -5,7 +5,7 @@ import { message } from "./message"
 import { resolveSelectedGalleries } from "./selectedGalleryResolver"
 import { getSourceForUrl, SiteAdapter, clearnetSource } from "../sources"
 import { getActiveTabId, readGalleryFromTab, executeInTab } from "./activeTabGallery"
-import { getApiModeState, decideGate, saveApiKey, skipApiKeyGate, fetchNhentaiApi, parseRetryAfterMs, NhentaiRateLimitError } from "../utils/apiAuth"
+import { getApiModeState, decideGate, saveApiKey, skipApiKeyGate, fetchNhentaiApi, parseRetryAfterMs, NhentaiRateLimitError } from "../shared/utils/apiAuth"
 import {
     DownloadFormat,
     effectiveOutputMode,
@@ -14,7 +14,7 @@ import {
     normalizeOutputMode,
     outputModeToSeparate,
     shouldWarnPdfMerge
-} from "../utils/downloadFormats"
+} from "../shared/utils/downloadFormats"
 import { ListModeSettings, readListSettings, resolveMasterFolder, saveListSettings } from "../utils/listSettings"
 import { readHistory, partitionKnown, applyBatchDate, DownloadHistory, FailedGallery } from "../utils/downloadHistory"
 import { toGalleryKey } from "../utils/siteKeys"

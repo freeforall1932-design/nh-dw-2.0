@@ -8,6 +8,7 @@
     "include": [
         "src/parsing/**/*.ts",
         "src/utils/**/*.ts",
+        "src/shared/**/*.ts",
         "src/options/nameTemplate.ts",
         "src/background/Downloader.ts",
         "src/background/downloadControl.ts",

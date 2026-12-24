@@ -1,6 +1,6 @@
-import { API_KEY_SETTINGS_URL } from "../utils/apiAuth";
+import { API_KEY_SETTINGS_URL } from "../shared/utils/apiAuth";
 import { bookmarkTogglePresentation } from "../utils/bookmarkQueue";
-import { DOWNLOAD_FORMATS, formatExtension, formatLabel, effectiveOutputMode } from "../utils/downloadFormats";
+import { DOWNLOAD_FORMATS, formatExtension, formatLabel, effectiveOutputMode } from "../shared/utils/downloadFormats";
 import { ListModeSettings } from "../utils/listSettings";
 import { FailedGallery } from "../utils/downloadHistory";
 import { classifyError, escapeHtml, errorMessage } from "../utils/utils";

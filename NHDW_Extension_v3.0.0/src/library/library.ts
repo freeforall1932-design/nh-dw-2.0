@@ -64,7 +64,7 @@ import { refreshWatch } from "./watchRefresh";
 import { dataRootStatus, DOWNLOAD_TO_ROOT_STORAGE } from "./dataRoot";
 import { DEAD_MARKS_STORAGE, normalizeDeadMarks, readDeadMarks, writeDeadMarks } from "./deadMarks";
 import { buildMirrorSearchUrl } from "../utils/mirrorFallback";
-import { API_KEY_STORAGE } from "../utils/apiAuth";
+import { API_KEY_STORAGE } from "../shared/utils/apiAuth";
 import { BYPASS_SAVE_AS_STORAGE } from "../background/downloadControl";
 import { CACHE_CAP_STORAGE, DEFAULT_CACHE_MB, normalizeThumbMode, THUMB_MODE_STORAGE, ThumbMode } from "./thumbLru";
 import {

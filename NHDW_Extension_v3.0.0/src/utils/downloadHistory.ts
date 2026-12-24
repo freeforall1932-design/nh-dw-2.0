@@ -34,7 +34,7 @@
 // recorded galleries) but must never call the storage functions — it has no
 // chrome.storage there (only chrome.runtime is exposed).
 
-import { sanitizeArtifactFilename } from "./artifactName";
+import { sanitizeArtifactFilename } from "../shared/utils/artifactName";
 import { toGalleryKey } from "./siteKeys";
 
 export const DOWNLOAD_HISTORY_KEY = "downloadHistory";

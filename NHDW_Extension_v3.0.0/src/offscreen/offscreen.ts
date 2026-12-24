@@ -5,7 +5,7 @@ import Downloader from "../background/Downloader";
 import { errorMessage } from "../utils/utils";
 import { fetchUrlFromTab } from "../background/tabImageFetch";
 import { setImageServers } from "../sources/cdnConfig";
-import { resolveJobFormat } from "../utils/downloadFormats";
+import { resolveJobFormat } from "../shared/utils/downloadFormats";
 import { runBatchDownload, runPagedBatchDownload, buildRetryJob, BatchHost, BatchJobOptions, cancelGallery as cancelPipelineGallery, isGalleryCancelled, consumeGalleryCancellation } from "../utils/batchPipeline";
 import { toGalleryKey } from "../utils/siteKeys";
 // Pure helpers only: the offscreen document must never call the storage

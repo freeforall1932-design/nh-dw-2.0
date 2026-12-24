@@ -8,12 +8,12 @@ import { requestArchiveDownloadUrl, fetchArchiveBytes } from "./ArchiveDownload"
 import { buildPdfDocument, jpegInfo, PdfImage } from "../utils/pdfBuilder";
 import { startTrackedDownload, normalizeRawConcurrency, ARCHIVE_COMPLETION_MAX_WAIT_MS } from "./downloadControl";
 import { errorMessage } from "../utils/utils";
-import { sanitizeArtifactFilename } from "../utils/artifactName";
+import { sanitizeArtifactFilename } from "../shared/utils/artifactName";
 import { downloadToRootFlag, resolveRootDir, writeArtifactIntoDirectory } from "../library/dataRoot";
 import { recordArchiveForRoot } from "../library/volumeReconcile";
 import { composeGalleryKey } from "../utils/siteKeys";
 import { ArchiveIdentity, archiveGalleryId } from "../utils/archiveIdentity";
-import { NhentaiRateLimitError } from "../utils/apiAuth";
+import { NhentaiRateLimitError } from "../shared/utils/apiAuth";
 // Re-export so existing tests (`require('../build/test/background/Downloader.js')`)
 // keep importing the sanitizer from here.
 export { sanitizeArtifactFilename };

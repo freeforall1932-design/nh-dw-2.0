@@ -4,7 +4,7 @@
 // No network access: fetch and sleep are injected.
 
 const assert = require('assert');
-const apiAuth = require('../build/test/utils/apiAuth.js');
+const apiAuth = require('../build/test/shared/utils/apiAuth.js');
 
 function makeLocalStore(initial) {
     const store = Object.assign({}, initial);

@@ -8,7 +8,7 @@
 // browser completion behavior are independently observed.
 
 var JSZip = require("jszip");
-import { fetchNhentaiApi, descriptiveUserAgentHeaders, parseRetryAfterMs, NhentaiRateLimitError } from "../utils/apiAuth";
+import { fetchNhentaiApi, descriptiveUserAgentHeaders, parseRetryAfterMs, NhentaiRateLimitError } from "../shared/utils/apiAuth";
 import { archiveGalleryId } from "../utils/archiveIdentity";
 import { crc32 } from "../utils/streamingZip";
 

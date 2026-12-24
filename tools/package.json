@@ -7,6 +7,6 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node test-find-site-references.js && node test-capture-site-structure.js && node indexer/test-crawl.js"
+    "test": "node test-find-site-references.js && node test-capture-site-structure.js && node indexer/test-crawl.js && node check-tree-drift.js --check"
   }
 }

@@ -14,7 +14,7 @@ const {
     resetCancelledGalleries
 } = require('../build/test/utils/batchPipeline.js');
 const { extractGalleryFromHtml } = require('../build/test/parsing/GalleryEmbed.js');
-const { NhentaiRateLimitError } = require('../build/test/utils/apiAuth.js');
+const { NhentaiRateLimitError } = require('../build/test/shared/utils/apiAuth.js');
 const { historyRecords } = require('../build/test/utils/downloadHistory.js');
 
 function gallery(id, pretty) {
