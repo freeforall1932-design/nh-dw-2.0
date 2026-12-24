@@ -4,7 +4,6 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'NHDW_Release_v3.0.0/**'
       - 'NHDW_Extension_v3.0.0/scripts/**'
       - 'NHDW_Extension_v3.0.0/test/**'
       - 'NHDW_Extension_v3.0.0/src/**'
@@ -15,6 +14,38 @@ on:
       - 'NHDW_Extension_v3.0.0/options.html'
       - 'NHDW_Extension_v3.0.0/offscreen.html'
       - 'NHDW_Extension_v3.0.0/css/**'
+      - 'NHDW_Extension_v3.0.0/js/**'
+      - 'NHDW_Extension_v3.0.0/assets/**'
+      - 'NHDW_Extension_v3.0.0/Icon*.png'
+      - 'NHDW_Extension_v3.0.0/webpack.config.js'
+      - 'NHDW_Extension_v3.0.0/tsconfig*.json'
+      - 'NHDW_Firefox_v1.0.0/src/**'
+      - 'NHDW_Firefox_v1.0.0/scripts/**'
+      - 'NHDW_Firefox_v1.0.0/test/**'
+      - 'NHDW_Firefox_v1.0.0/css/**'
+      - 'NHDW_Firefox_v1.0.0/index.html'
+      - 'NHDW_Firefox_v1.0.0/options.html'
+      - 'NHDW_Firefox_v1.0.0/manifest.json'
+      - 'NHDW_Firefox_v1.0.0/package.json'
+      - 'NHDW_Firefox_v1.0.0/package-lock.json'
+      - 'NHDW_Firefox_v1.0.0/tsconfig*.json'
+      - 'NHDW_Firefox_v1.0.0/webpack.config.js'
+      - '.github/workflows/extension-tests.yml'
+  pull_request:
+    paths:
+      - 'NHDW_Extension_v3.0.0/scripts/**'
+      - 'NHDW_Extension_v3.0.0/test/**'
+      - 'NHDW_Extension_v3.0.0/src/**'
+      - 'NHDW_Extension_v3.0.0/manifest.json'
+      - 'NHDW_Extension_v3.0.0/package.json'
+      - 'NHDW_Extension_v3.0.0/package-lock.json'
+      - 'NHDW_Extension_v3.0.0/index.html'
+      - 'NHDW_Extension_v3.0.0/options.html'
+      - 'NHDW_Extension_v3.0.0/offscreen.html'
+      - 'NHDW_Extension_v3.0.0/css/**'
+      - 'NHDW_Extension_v3.0.0/js/**'
+      - 'NHDW_Extension_v3.0.0/assets/**'
+      - 'NHDW_Extension_v3.0.0/Icon*.png'
       - 'NHDW_Extension_v3.0.0/webpack.config.js'
       - 'NHDW_Extension_v3.0.0/tsconfig*.json'
       - 'NHDW_Firefox_v1.0.0/src/**'
@@ -30,6 +61,9 @@ on:
       - 'NHDW_Firefox_v1.0.0/webpack.config.js'
       - '.github/workflows/extension-tests.yml'
 
+permissions:
+  contents: read
+
 jobs:
   unit:
     name: Offline suites (fixtures + window-less VM bundles)
@@ -44,6 +78,9 @@ jobs:
         working-directory: NHDW_Extension_v3.0.0
       - name: Build (webpack)
         run: npm run build
+        working-directory: NHDW_Extension_v3.0.0
+      - name: Verify committed bundles match source
+        run: git diff --exit-code -- js
         working-directory: NHDW_Extension_v3.0.0
       - name: Fixture tests
         run: npm test
@@ -68,6 +105,9 @@ jobs:
         working-directory: NHDW_Firefox_v1.0.0
       - name: Build (webpack)
         run: npm run build
+        working-directory: NHDW_Firefox_v1.0.0
+      - name: Verify committed bundles match source
+        run: git diff --exit-code -- js
         working-directory: NHDW_Firefox_v1.0.0
       - name: Fixture tests
         run: npm test

@@ -47,12 +47,10 @@ matches it, the copy here is redundant — leave it in place as the readable
 mirror of what CI runs, and update it in the same commit whenever the real
 workflow changes.
 
-## Currently pending — asset triggers, PR runs, bundle verification
+## Applied — asset triggers, PR runs, bundle verification (December 2026)
 
-The live workflow still contains a path for the removed
-`NHDW_Release_v3.0.0/**`, does not trigger on the built `js/**` bundles,
-`assets/**` or `Icon*.png`, and has no `pull_request` trigger. The complete
-intended replacement is in `ci/pending-workflows/extension-tests.yml`. It:
+The pending mirror has been applied to `.github/workflows/extension-tests.yml`
+(as part of PR #65). The live workflow now:
 
 - removes the stale `NHDW_Release_v3.0.0/**` trigger;
 - adds `NHDW_Extension_v3.0.0/js/**`, `assets/**` and `Icon*.png` triggers,
@@ -62,12 +60,9 @@ intended replacement is in `ci/pending-workflows/extension-tests.yml`. It:
 - adds a **Verify committed bundles match source** step after each build
   (`git diff --exit-code -- js`), so a stale or hand-edited committed bundle
   can no longer ship to unpacked installs unnoticed;
-- carries the Firefox job and **all Firefox triggers over unchanged**.
+- carries the Firefox job and all Firefox triggers.
 
-**The current live workflow still runs on the existing source/test paths;
-asset-only, bundle-only and pull-request-only changes may not trigger it
-until the owner applies this mirror manually.**
-
-Do not attempt to edit `.github/workflows/**` in an agent push. The owner must
-apply the pending mirror through their normal GitHub account (as above), then
-verify that an icon-only change starts the offline-suites workflow.
+Keep `ci/pending-workflows/extension-tests.yml` byte-identical to the live
+workflow from now on: when the workflow changes, edit the pending mirror
+first and copy it over the live file in the same commit, so the two never
+drift apart.
