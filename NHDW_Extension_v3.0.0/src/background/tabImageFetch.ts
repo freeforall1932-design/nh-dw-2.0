@@ -26,7 +26,7 @@ export function isAllowedImageUrl(url: string): boolean {
     return isAllowedCdnImageUrl(url);
 }
 
-export function decodeTabImageBytes(b64: string): Uint8Array {
+export function decodeTabImageBytes(b64: string): Uint8Array<ArrayBuffer> {
     if (typeof Buffer !== "undefined" && typeof Buffer.from === "function") {
         return new Uint8Array(Buffer.from(b64, "base64"));
     }

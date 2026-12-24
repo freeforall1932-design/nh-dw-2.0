@@ -447,7 +447,7 @@ function rebootstrapIfUrlChanged() {
 }
 try {
     chrome.tabs.onActivated.addListener(() => rebootstrapIfUrlChanged());
-    chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+    chrome.tabs.onUpdated.addListener((_tabId, changeInfo, _tab) => {
         if (changeInfo.status === "complete" || changeInfo.url !== undefined) {
             // In a full-panel tab the pinned source is intentionally inactive.
             // The helper filters unrelated tabs by the resolved source URL.

@@ -26,7 +26,7 @@ real-browser jobs) was done the same way.
 Whenever an agent session wants a workflow change, it writes the **complete
 intended workflow file** into `ci/pending-workflows/` instead of editing
 `.github/workflows/` — that keeps the rest of the session's work pushable — and
-records the pending change in `SESSION_HANDOFF.md`. A human then applies it.
+records the pending change in `WORKLIST.md`. A human then applies it.
 
 To apply a pending file:
 
@@ -47,17 +47,22 @@ matches it, the copy here is redundant — leave it in place as the readable
 mirror of what CI runs, and update it in the same commit whenever the real
 workflow changes.
 
-## Currently pending — one Chrome folder / future runtime assets
+## Applied — asset triggers, PR runs, bundle verification (December 2026)
 
-The live workflow still contains a path for the removed
-`NHDW_Release_v3.0.0/**`. The complete intended replacement is in
-`ci/pending-workflows/extension-tests.yml`. It removes that stale trigger and
-adds paths for `NHDW_Extension_v3.0.0/js/**`, `assets/**` and `Icon*.png` so a
-future icon or background-only change runs CI. All previously working source,
-test, manifest, CSS and Firefox triggers remain unchanged. **The current live
-workflow still runs on the existing source/test paths; only asset-only changes
-may not trigger it until the owner applies this mirror manually.**
+The pending mirror has been applied to `.github/workflows/extension-tests.yml`
+(as part of PR #65). The live workflow now:
 
-Do not attempt to edit `.github/workflows/**` in an agent push. The owner must
-apply the pending mirror through their normal GitHub account (as above), then
-verify that an icon-only change starts the offline-suites workflow.
+- removes the stale `NHDW_Release_v3.0.0/**` trigger;
+- adds `NHDW_Extension_v3.0.0/js/**`, `assets/**` and `Icon*.png` triggers,
+  so a bundle- or icon-only change runs CI;
+- adds a `pull_request` trigger with the same path filters, and limits the
+  workflow token to `contents: read`;
+- adds a **Verify committed bundles match source** step after each build
+  (`git diff --exit-code -- js`), so a stale or hand-edited committed bundle
+  can no longer ship to unpacked installs unnoticed;
+- carries the Firefox job and all Firefox triggers.
+
+Keep `ci/pending-workflows/extension-tests.yml` byte-identical to the live
+workflow from now on: when the workflow changes, edit the pending mirror
+first and copy it over the live file in the same commit, so the two never
+drift apart.

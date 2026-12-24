@@ -342,6 +342,18 @@ describe('utils', () => {
         assert.strictEqual(name, '[artist-a, artist-b] Pretty Name (group-x) [english] #123456');
     });
 
+    it('getDownloadName never rescans substituted text and treats $ patterns literally', () => {
+        // Sequential string replacement used to rescan the inserted title
+        // (a literal "{id}" in it was substituted next) and to honour
+        // $-patterns ($&, $$, $') from titles/tags in the replacement text.
+        const name = utils.getDownloadName('{pretty} #{id}', "Fun {id} $& $1 $'", 'English', '', '123456', []);
+        assert.strictEqual(name, "Fun {id} $& $1 $' #123456");
+        const tagged = utils.getDownloadName('{pretty} {artist}', 'T', 'E', '', '9', [
+            { id: 5, type: 'artist', name: 'A $& B', url: '', count: 0 }
+        ]);
+        assert.strictEqual(tagged, 'T A $& B');
+    });
+
     it('getDownloadName cleans empty tokens and dangling separators when tags are absent (item 39)', () => {
         const name = utils.getDownloadName('{pretty}|{artist}|{language}', 'Pretty', 'English', 'Japanese', '1', []);
         assert.strictEqual(name, 'Pretty');

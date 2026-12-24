@@ -21,7 +21,6 @@ import {
     evictionPlan,
     normalizeThumbMode,
     ThumbLedgerEntry,
-    ThumbLedger,
     ThumbMode,
     THUMB_MODE_STORAGE,
     thumbKeyFor,

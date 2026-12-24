@@ -17,7 +17,7 @@ import {
     resolveListFormat,
     resolveListTemplate,
     PDF_MERGE_WARNING_KEY
-} from "./downloadFormats";
+} from "../shared/utils/downloadFormats";
 
 export interface ListModeSettings {
     format: DownloadFormat;

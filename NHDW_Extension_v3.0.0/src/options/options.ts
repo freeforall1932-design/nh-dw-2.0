@@ -1,5 +1,4 @@
 import CheckBox from "./CheckBox";
-import InputField from "./InputField";
 import Select from "./Select";
 import { verifyAndSaveApiKey, removeApiKey } from "./apiKey";
 import { TEMPLATE_TOKENS, templateTokensInUse, isCanonicalTemplate, buildTemplate } from "./nameTemplate";
@@ -12,7 +11,7 @@ import {
     normalizeFormat,
     normalizeOutputMode,
     resolveListFormat
-} from "../utils/downloadFormats";
+} from "../shared/utils/downloadFormats";
 
 // downloadName is handled below by the template checkboxes (with a manual
 // fallback for custom templates), so it is NOT in this generic list.

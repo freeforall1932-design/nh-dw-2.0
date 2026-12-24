@@ -1,5 +1,4 @@
 import CheckBox from "./CheckBox";
-import InputField from "./InputField";
 import Select from "./Select";
 import { verifyAndSaveApiKey, removeApiKey } from "./apiKey";
 import { TEMPLATE_TOKENS, templateTokensInUse, isCanonicalTemplate, buildTemplate } from "./nameTemplate";

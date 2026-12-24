@@ -32,7 +32,7 @@ import {
     resolveListTemplate,
     LIST_MODE_DEFAULTS,
     PDF_MERGE_WARNING_KEY
-} from "../utils/downloadFormats";
+} from "../shared/utils/downloadFormats";
 import { readHistory, partitionKnown, DownloadHistory, DOWNLOAD_HISTORY_KEY } from "../utils/downloadHistory";
 import { splitGalleryKey, toGalleryKey } from "../utils/siteKeys";
 import { getSourceForUrl } from "../sources/index";

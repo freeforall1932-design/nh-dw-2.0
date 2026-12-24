@@ -1,5 +1,5 @@
 'use strict';
-// Offline checks for the indexer (INDEXER_PLAN.md phase 2, Route A). No
+// Offline checks for the indexer (docs/plans/INDEXER_PLAN.md phase 2, Route A). No
 // network: fetch is a fake, io is memory (plus one real-fs round trip for
 // gzip + atomic state). Run: node tools/indexer/test-crawl.js
 //

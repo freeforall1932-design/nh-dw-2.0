@@ -53,7 +53,7 @@ another machine. Updating npm is not necessary just to run the extension.
 | Full dependency audit findings, before → after | **5 → 0** | **16 → 0** |
 | Runtime-only audit findings | **0** | **0** |
 | Fresh-install deprecation warnings | **0** | **2**, described below |
-| Unit tests | **398 pass / 4 pending** | **431 pass / 4 pending** |
+| Unit tests | **1107 pass / 4 pending** | **921 pass / 4 pending** |
 | Build, smoke, complete offline e2e | Pass | Pass, including 33 options tests |
 
 Fresh `npm ci --no-fund` succeeds with **both npm 10.9.8 and npm 12.0.2**;

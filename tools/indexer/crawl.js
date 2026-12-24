@@ -1,5 +1,5 @@
 'use strict';
-// The indexer CLI (INDEXER_PLAN.md §3, Route A): walks nhentai's documented
+// The indexer CLI (docs/plans/INDEXER_PLAN.md §3, Route A): walks nhentai's documented
 // API v2 politely, appends gallery cards to a resumable job file, and maps
 // them into the §2 index text the Library tab imports.
 //
@@ -39,7 +39,7 @@ const { buildFullCatalogTextFromCompact, readCardsEnrichments } = require('./exp
 const DEFAULT_OUT_DIR = path.join(__dirname, 'indexes');
 const TAG_TYPES = ['tag', 'artist', 'group', 'character', 'parody', 'language']; // `category` has no §2 namespace
 
-const USAGE = `nhentai indexer (INDEXER_PLAN.md phase 2, Route A)
+const USAGE = `nhentai indexer (docs/plans/INDEXER_PLAN.md phase 2, Route A)
 
 Walk the API (one mode per run):
   --all                      walk the full catalog, newest first
@@ -172,7 +172,10 @@ function makeFsIo(outDir, fsImpl) {
             fsx.renameSync(tmp, target);
         },
         writeTagsDump(dump) {
-            fsx.writeFileSync(this.tagsPath(), JSON.stringify(dump, null, 2));
+            const target = this.tagsPath();
+            const tmp = target + '.tmp';
+            fsx.writeFileSync(tmp, JSON.stringify(dump, null, 2));
+            fsx.renameSync(tmp, target);
         },
         readTagsDump() {
             try {
@@ -190,8 +193,15 @@ function makeFsIo(outDir, fsImpl) {
         },
         writeIndex(site, text, gz) {
             const target = this.indexPath(site, false);
-            fsx.writeFileSync(target, text);
-            if (gz) fsx.writeFileSync(this.indexPath(site, true), zlib.gzipSync(Buffer.from(text, 'utf8')));
+            const tmp = target + '.tmp';
+            fsx.writeFileSync(tmp, text);
+            fsx.renameSync(tmp, target);
+            if (gz) {
+                const gzTarget = this.indexPath(site, true);
+                const gzTmp = gzTarget + '.tmp';
+                fsx.writeFileSync(gzTmp, zlib.gzipSync(Buffer.from(text, 'utf8')));
+                fsx.renameSync(gzTmp, gzTarget);
+            }
             return target;
         },
         writeFullIndex(site, text, gz) {

@@ -7,7 +7,7 @@
  * the archive is incomplete. Throttling and access denial are never salvaged:
  * those stop the whole run so the site is not hammered. */
 import { UNIVERSAL_MAX_CHAPTER_BYTES, UNIVERSAL_MAX_IMAGE_BYTES, UNIVERSAL_MAX_PAGES, identifyImage, assertUsablePage, pauseBetweenChapterRequests, retryDelay, UniversalChapterError } from "./universalChapter";
-import { sanitizeArtifactFilename } from "./artifactName";
+import { sanitizeArtifactFilename } from "../shared/utils/artifactName";
 
 var JSZip = require("jszip");
 

@@ -106,7 +106,7 @@ describe('download history (pure)', () => {
     });
 
     it('records the sanitized on-disk name so verify-before-skip can match', () => {
-        const { sanitizeArtifactFilename } = require('../build/test/utils/artifactName.js');
+        const { sanitizeArtifactFilename } = require('../build/test/shared/utils/artifactName.js');
         const cases = [
             { format: "zip", name: "Test", masterFolder: "NHDW:stash" },
             { format: "raw", name: "Title. ", masterFolder: "NHDW. " },

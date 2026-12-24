@@ -8,7 +8,7 @@
 // browser completion behavior are independently observed.
 
 var JSZip = require("jszip");
-import { fetchNhentaiApi, descriptiveUserAgentHeaders, parseRetryAfterMs, NhentaiRateLimitError } from "../utils/apiAuth";
+import { fetchNhentaiApi, descriptiveUserAgentHeaders, parseRetryAfterMs, NhentaiRateLimitError } from "../shared/utils/apiAuth";
 import { archiveGalleryId } from "../utils/archiveIdentity";
 import { crc32 } from "../utils/streamingZip";
 
@@ -309,7 +309,7 @@ export async function fetchArchiveBytes(
     } finally {
         try { reader.releaseLock(); } catch (_) {}
     }
-    const blob = new Blob(chunks, { type: "application/zip" });
+    const blob = new Blob(chunks as BlobPart[], { type: "application/zip" });
     await validateArchive(blob, limits, deps.expectedImageCount, deps.signal);
     return blob;
 }

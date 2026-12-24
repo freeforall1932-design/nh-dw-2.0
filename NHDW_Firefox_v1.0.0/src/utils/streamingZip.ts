@@ -79,7 +79,7 @@ export class MemoryZipSink implements ZipSink {
     }
 
     getBlob(type: string = "application/zip"): Blob {
-        return new Blob(this.chunks, { type });
+        return new Blob(this.chunks as BlobPart[], { type });
     }
 
     getBuffer(): Uint8Array {

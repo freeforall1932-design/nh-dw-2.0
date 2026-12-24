@@ -46,7 +46,8 @@ export function escapeHtml(text: string): string {
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
 }
 
 export module utils
@@ -97,10 +98,6 @@ export module utils
     }
 
     export function getDownloadName(exampleString: string, prettyName: string, englishName: string, japaneseName: string, id: string, tags: Array<Tag>): string {
-        exampleString = exampleString.replace(/{pretty}/g, prettyName);
-        exampleString = exampleString.replace(/{english}/g, englishName);
-        exampleString = exampleString.replace(/{japanese}/g, japaneseName);
-        exampleString = exampleString.replace(/{id}/g, id);
         let language = "";
         let artists : Array<string> = [];
         let groups : Array<string> = [];
@@ -111,11 +108,21 @@ export module utils
             else if (e.type === "artist") artists.push(e.name);
             else if (e.type === "language" && e.name !== "translated") language = e.name;
         });
-        exampleString = exampleString.replace(/{group}/g, groups.join(", "));
-        exampleString = exampleString.replace(/{character}/g, characters.join(", "));
-        exampleString = exampleString.replace(/{artist}/g, artists.join(", "));
-        exampleString = exampleString.replace(/{language}/g, language);
-        return cleanEmptyDelimiters(exampleString);
+        const values: Record<string, string> = {
+            pretty: String(prettyName),
+            english: String(englishName),
+            japanese: String(japaneseName),
+            id: String(id),
+            group: groups.join(", "),
+            artist: artists.join(", "),
+            character: characters.join(", "),
+            language: language
+        };
+        // Single pass with a replacer function: substituted text is never
+        // rescanned (a title containing "{id}" stays literal) and "$"
+        // sequences in titles/tags are not replacement patterns ($&, $$...).
+        return cleanEmptyDelimiters(exampleString.replace(/\{(pretty|english|japanese|id|group|artist|character|language)\}/g,
+            (_match: string, token: string) => values[token] !== undefined ? values[token] : _match));
     }
 
     let invalidCharacter: Array<string> = [

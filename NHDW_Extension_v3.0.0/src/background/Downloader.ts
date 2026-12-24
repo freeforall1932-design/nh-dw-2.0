@@ -8,15 +8,47 @@ import { requestArchiveDownloadUrl, fetchArchiveBytes } from "./ArchiveDownload"
 import { buildPdfDocument, jpegInfo, PdfImage } from "../utils/pdfBuilder";
 import { startTrackedDownload, normalizeRawConcurrency, ARCHIVE_COMPLETION_MAX_WAIT_MS } from "./downloadControl";
 import { errorMessage } from "../utils/utils";
-import { sanitizeArtifactFilename } from "../utils/artifactName";
+import { sanitizeArtifactFilename } from "../shared/utils/artifactName";
 import { downloadToRootFlag, resolveRootDir, writeArtifactIntoDirectory } from "../library/dataRoot";
 import { recordArchiveForRoot } from "../library/volumeReconcile";
 import { composeGalleryKey } from "../utils/siteKeys";
 import { ArchiveIdentity, archiveGalleryId } from "../utils/archiveIdentity";
-import { NhentaiRateLimitError } from "../utils/apiAuth";
+import { NhentaiRateLimitError } from "../shared/utils/apiAuth";
 // Re-export so existing tests (`require('../build/test/background/Downloader.js')`)
 // keep importing the sanitizer from here.
 export { sanitizeArtifactFilename };
+
+// Leading-byte signatures for the image formats gallery pages use.
+// A mirror can answer 200 + image/* with an HTML error/challenge
+// document, or a CDN can mislabel a body: trusting the content-type
+// alone would write that markup into the archive as a "page". Only
+// the first bytes are inspected, so this costs one small read. The
+// check is format-agnostic (any recognized image passes); the exact
+// per-extension signature check for server archives lives in
+// ArchiveDownload.validImageHeader.
+function hasValidImageHeader(bytes: Uint8Array): boolean {
+    if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+        return true; // JPEG
+    }
+    if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+        bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) {
+        return true; // PNG
+    }
+    if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+        bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
+        return true; // WebP (RIFF....WEBP)
+    }
+    if (bytes.length >= 4 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) {
+        return true; // GIF (GIF87a/GIF89a)
+    }
+    if (bytes.length >= 12 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+        const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
+        if (brand === "avif" || brand === "avis" || brand === "mif1" || brand === "msf1") {
+            return true; // AVIF / HEIF container
+        }
+    }
+    return false;
+}
 
 export default class Downloader
 {
@@ -809,7 +841,8 @@ export default class Downloader
 
     // Fetch the first mirror that answers with a real image. A 200 response
     // can still be a Cloudflare challenge page or an error document: only
-    // responses that identify as images (and are not suspiciously small) are
+    // responses that identify as images, are not suspiciously small, and
+    // whose leading bytes really are an image are
     // accepted, otherwise the next mirror is tried so HTML never ends up
     // inside the archive as if it were a page.
     async #loadValidatedImage(imageUrls: string[]): Promise<{ blob: Blob; contentType: string | null }> {
@@ -829,6 +862,14 @@ export default class Downloader
                 // threshold is almost certainly not a real image.
                 if (loaded.blob.size < this.minImageBytes) {
                     lastStatus = "response too small (" + loaded.blob.size + " bytes)";
+                    continue;
+                }
+                // A 200 + image/* response can still be an HTML
+                // error/challenge document; verify the leading bytes
+                // really are an image before calling this a page.
+                const header = new Uint8Array(await loaded.blob.slice(0, 12).arrayBuffer());
+                if (!hasValidImageHeader(header)) {
+                    lastStatus = "response is not a recognized image (" + loaded.blob.size + " bytes)";
                     continue;
                 }
                 return { blob: loaded.blob, contentType: contentType };
@@ -1058,7 +1099,7 @@ export default class Downloader
             return null;
         }
         try {
-            const bitmap = await createImageBitmapFn(new Blob([bytes], { type: contentType || "image/jpeg" }));
+            const bitmap = await createImageBitmapFn(new Blob([bytes as BlobPart], { type: contentType || "image/jpeg" }));
             try {
                 const canvas = new OffscreenCanvasCtor(bitmap.width, bitmap.height);
                 const ctx = canvas.getContext("2d");

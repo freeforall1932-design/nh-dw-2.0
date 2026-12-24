@@ -27,7 +27,7 @@ const {
     resolveListTemplate,
     shouldWarnPdfMerge,
     supportsBatchMerge
-} = require('../build/test/utils/downloadFormats.js');
+} = require('../build/test/shared/utils/downloadFormats.js');
 const { buildListSettings, readListSettings, resolveMasterFolder, saveListSettings } = require('../build/test/utils/listSettings.js');
 const { readStorage } = require('../scripts/test-support/storage');
 const { formatCases, formats } = require('../scripts/test-support/list-format-cases');

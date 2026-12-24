@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Index delta generator (INDEXER_PLAN.md §9 phase 6): diff two §2 index
+// Index delta generator (docs/plans/INDEXER_PLAN.md §9 phase 6): diff two §2 index
 // files of the SAME site and emit a delta — only the rows that are NEW or
 // CHANGED since the base — so the extension's importer can merge instead of
 // replacing. The delta file is schema 1 with `_meta.delta: true`; its tag
@@ -25,11 +25,10 @@ function readMaybeGzip(path) {
 }
 
 function writeMaybeGzip(path, text) {
-    if (/\.gz$/i.test(path)) {
-        fs.writeFileSync(path, zlib.gzipSync(Buffer.from(text, 'utf8')));
-    } else {
-        fs.writeFileSync(path, text, 'utf8');
-    }
+    const data = /\.gz$/i.test(path) ? zlib.gzipSync(Buffer.from(text, 'utf8')) : Buffer.from(text, 'utf8');
+    const tmp = path + '.tmp';
+    fs.writeFileSync(tmp, data);
+    fs.renameSync(tmp, path);
 }
 
 /** Minimal §2 parse — same rules as the extension's parseIndexText. */

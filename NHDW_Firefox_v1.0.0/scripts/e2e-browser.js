@@ -513,16 +513,29 @@ async function installChromeForTesting() {
     const key = path.join(__dirname, "fixtures", "nhentai.test.key");
     let fixtureServer = null;
     let fixtureServerError = null;
-    try {
-        await new Promise((resolve, reject) => {
+    // Prefer the canonical port 443; when that needs elevated privileges
+    // (or is taken), fall back to 8443 and remap via --host-resolver-rules
+    // below, so unprivileged runs still exercise the real-fetch paths.
+    const fixturePort = await new Promise((resolve) => {
+        const tryListen = (port, allowFallback) => {
             const server = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, fixtureServerHandler);
-            server.on("error", reject);
-            server.listen(443, "127.0.0.1", () => { fixtureServer = server; resolve(); });
-        });
-        console.log("  local nhentai fixture: https://nhentai.net -> 127.0.0.1:443");
-    } catch (e) {
-        fixtureServerError = e;
-        console.log("  local nhentai fixture: UNAVAILABLE (" + e.code + ") - real-fetch and content-script tests will be skipped (run with elevated privileges to include them)");
+            server.once("error", (e) => {
+                if (allowFallback && (e.code === "EACCES" || e.code === "EPERM" || e.code === "EADDRINUSE")) {
+                    tryListen(8443, false);
+                } else {
+                    fixtureServerError = e;
+                    resolve(null);
+                }
+            });
+            server.listen(port, "127.0.0.1", () => { fixtureServer = server; resolve(port); });
+        };
+        tryListen(443, true);
+    });
+    const fixtureMapPort = fixturePort === null ? "" : ":" + fixturePort;
+    if (fixturePort !== null) {
+        console.log("  local nhentai fixture: https://nhentai.net -> 127.0.0.1:" + fixturePort);
+    } else {
+        console.log("  local nhentai fixture: UNAVAILABLE (" + (fixtureServerError && fixtureServerError.code) + ") - real-fetch and content-script tests will be skipped (run with elevated privileges to include them)");
     }
 
     // --- launch ------------------------------------------------------------
@@ -566,7 +579,7 @@ async function installChromeForTesting() {
         "--crash-dumps-dir=" + crashDumpsDir,
         "--disable-extensions-except=" + path.resolve(EXTENSION_DIR),
         "--load-extension=" + path.resolve(EXTENSION_DIR),
-        "--host-resolver-rules=MAP nhentai.net 127.0.0.1, MAP i.nhentai.net 127.0.0.1, MAP i1.nhentai.net 127.0.0.1, MAP i2.nhentai.net 127.0.0.1, MAP i3.nhentai.net 127.0.0.1, MAP i4.nhentai.net 127.0.0.1",
+        "--host-resolver-rules=MAP nhentai.net 127.0.0.1" + fixtureMapPort + ", MAP i.nhentai.net 127.0.0.1" + fixtureMapPort + ", MAP i1.nhentai.net 127.0.0.1" + fixtureMapPort + ", MAP i2.nhentai.net 127.0.0.1" + fixtureMapPort + ", MAP i3.nhentai.net 127.0.0.1" + fixtureMapPort + ", MAP i4.nhentai.net 127.0.0.1" + fixtureMapPort,
         "--ignore-certificate-errors",
         "--test-type",
         "about:blank"

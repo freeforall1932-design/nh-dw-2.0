@@ -6,7 +6,7 @@ const path = require('path');
 const vm = require('vm');
 const { URL } = require('url');
 const source = fs.readFileSync(path.join(__dirname, 'capture-site-structure.js'), 'utf8');
-const guide = fs.readFileSync(path.join(__dirname, '..', 'SITE_CAPTURE_GUIDE.md'), 'utf8');
+const guide = fs.readFileSync(path.join(__dirname, '..', 'docs', 'guides', 'SITE_CAPTURE_GUIDE.md'), 'utf8');
 const embedded = guide.match(/## Console helper[\s\S]*?```js\n([\s\S]*?)```/);
 assert.ok(embedded, 'guide must contain the pasteable helper');
 assert.strictEqual(embedded[1], source, 'guide and tested helper must stay identical');

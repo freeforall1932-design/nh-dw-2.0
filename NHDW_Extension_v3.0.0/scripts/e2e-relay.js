@@ -423,6 +423,27 @@ function sendToBackground(message, sender) {
     }
     console.log("PASS: strict archive relay refuses an untrackable browser handoff");
 
+    // 8b. Relay validation: the worker performs the download, so it - not
+    //     the caller - decides which URL schemes and filenames are safe.
+    const downloadsBeforeRelayValidation = downloadCalls.length;
+    for (const badSave of [
+        { from: "offscreen", action: "saveDownload", url: "javascript:alert(1)", filename: "x.zip" },
+        { from: "offscreen", action: "saveDownload", url: "https://cdn.example/ok.zip", filename: "../evil.zip" },
+        { from: "offscreen", action: "saveDownload", url: "https://cdn.example/ok.zip", filename: "a\\evil.zip" },
+        { from: "offscreen", action: "saveDownload", url: "blob:chrome-extension://x/abc", filename: "/absolute/evil.zip" }
+    ]) {
+        const badSaveAnswer = await new Promise((resolve) => {
+            onMessageHandler(badSave, {}, resolve);
+        });
+        if (!badSaveAnswer || badSaveAnswer.result !== false) {
+            fail("saveDownload relay must refuse " + badSave.url + " / " + badSave.filename + ", got " + JSON.stringify(badSaveAnswer));
+        }
+    }
+    if (downloadCalls.length !== downloadsBeforeRelayValidation) {
+        fail("refused saveDownload relays must not reach chrome.downloads.download: " + JSON.stringify(downloadCalls));
+    }
+    console.log("PASS: saveDownload relay refuses unsafe URLs and filenames");
+
     // 9. fetchInTab: the worker injects the image fetch into the tab
     //    (chrome.scripting is not available in the offscreen document).
     //    executeScriptCalls[0] is the CDN config fetch the worker made when
@@ -452,6 +473,23 @@ function sendToBackground(message, sender) {
         fail("fetchUrlInTab must inject in the MAIN world: " + JSON.stringify(executeScriptCalls));
     }
     console.log("PASS: fetchUrlInTab relays page-text fetches to the tab");
+
+    // 10b. fetchUrlInTab validation: only nhentai.net page text may ride the
+    //      credentialed MAIN-world relay - foreign hosts (including lookalike
+    //      subdomains) are refused without any injection.
+    const injectionsBeforeTabValidation = executeScriptCalls.length;
+    for (const badUrl of ["https://evil.example/secret", "https://nhentai.net.evil.example/secret", "http://nhentai.net/api"]) {
+        const badTabAnswer = await new Promise((resolve) => {
+            onMessageHandler({ from: "offscreen", action: "fetchUrlInTab", tabId: 42, url: badUrl }, {}, resolve);
+        });
+        if (badTabAnswer !== null) {
+            fail("fetchUrlInTab relay must refuse " + badUrl + ", got " + JSON.stringify(badTabAnswer));
+        }
+    }
+    if (executeScriptCalls.length !== injectionsBeforeTabValidation) {
+        fail("refused fetchUrlInTab relays must not inject into the tab: " + JSON.stringify(executeScriptCalls));
+    }
+    console.log("PASS: fetchUrlInTab relay refuses non-nhentai URLs without injecting");
 
     // 11. awaitDownload: the offscreen document follows a raw page to its
     //     terminal state through the worker. complete -> ok, interrupted ->

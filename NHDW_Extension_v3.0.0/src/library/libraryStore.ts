@@ -6,8 +6,6 @@ import { fullCatalogFileNameForSite, isCatalogIndexFileName, vecsCatalogFileName
 import { ParsedIndex, parseIndexText, serializeIndex } from "./indexFormat";
 import { mergeVolumeIndexes } from "./volumeIndexMerge";
 
-const LIBRARY_DIR = "library";
-
 function fileNameForSite(site: string): string {
     const slug = site.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
     if (!slug) throw new Error('Source slug "' + site + '" cannot name an index file.');

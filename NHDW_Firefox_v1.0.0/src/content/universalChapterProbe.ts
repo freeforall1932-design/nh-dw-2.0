@@ -5,7 +5,7 @@ import {
     UniversalChapterError, ImageAttribute, UniversalPageReference,
     publicHttpsUrl, discoverChapters, collectChapterPages, collectStaticChapterPages, PageOrderStrategy,
     detectAdvertisedPageCount, detectStaticPageCount, sweepScroll, pickScrollTarget,
-    collectReaderScriptPages, hasReaderScript, applyFullSizeSuffix,
+    collectReaderScriptPages, applyFullSizeSuffix,
     collectNextDataPages, collectNextDataPagesFromText,
     assertUsablePage, ScrollCandidate, MIN_PAGE_DIMENSION,
     readBoundedResponse, checkResponse, identifyImage, UNIVERSAL_MAX_CHAPTERS, pauseBetweenChapterRequests, ChapterPageCollection
