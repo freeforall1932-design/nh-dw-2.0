@@ -1,5 +1,5 @@
 'use strict';
-// nhentai API v2 client for the offline indexer (INDEXER_PLAN.md §3, Route A).
+// nhentai API v2 client for the offline indexer (docs/plans/INDEXER_PLAN.md §3, Route A).
 //
 // Everything here follows the project's own API reference:
 // "old deprecated source code/NHENTAI_API_V2.md" (spec: nhentai.net/api/v2).

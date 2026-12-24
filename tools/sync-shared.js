@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Copy-sync for shared sources (see TREE_DEDUPLICATION_PLAN.md).
+// Copy-sync for shared sources (see docs/plans/TREE_DEDUPLICATION_PLAN.md).
 //
 // `shared/src/**` at the repo root is the single source of truth for
 // modules consumed by both extension trees. Each enabled tree carries a

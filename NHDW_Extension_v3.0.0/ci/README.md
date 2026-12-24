@@ -26,7 +26,7 @@ real-browser jobs) was done the same way.
 Whenever an agent session wants a workflow change, it writes the **complete
 intended workflow file** into `ci/pending-workflows/` instead of editing
 `.github/workflows/` — that keeps the rest of the session's work pushable — and
-records the pending change in `SESSION_HANDOFF.md`. A human then applies it.
+records the pending change in `WORKLIST.md`. A human then applies it.
 
 To apply a pending file:
 

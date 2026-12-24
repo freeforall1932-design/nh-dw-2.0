@@ -3,7 +3,7 @@
 /*
  * Step 0 for any new or "undocumented" site: has an open-source project already
  * worked it out? (Tailspace had a keiyoushi source three weeks before we
- * looked again - see TAILSPACE_PLAN.md.)
+ * looked again - see docs/plans/TAILSPACE_PLAN.md.)
  *
  *   node tools/find-site-references.js tailspace.com
  *
@@ -87,7 +87,7 @@ function formatReport(terms, grouped) {
         }
     } else {
         lines.push('Known scraper projects: none mention it (yet). Next: website template / framework');
-        lines.push('checks (UNIVERSAL_CHAPTER_TOOL.md), then the benchmark log, then a capture.');
+        lines.push('checks (docs/plans/UNIVERSAL_CHAPTER_TOOL.md), then the benchmark log, then a capture.');
     }
     lines.push('');
     const other = grouped.other.slice(0, 15);

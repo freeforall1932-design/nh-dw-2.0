@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 // Tree drift guardrail for the Chrome/Firefox source duplication
-// (see TREE_DEDUPLICATION_PLAN.md).
+// (see docs/plans/TREE_DEDUPLICATION_PLAN.md).
 //
 //   node tools/check-tree-drift.js           print the current drift report
 //   node tools/check-tree-drift.js --check   fail if drift differs from the baseline
@@ -111,7 +111,7 @@ function main() {
     }
 
     if (check && problems > 0) {
-        console.error('check-tree-drift: ' + problems + ' drift problem(s) vs baseline (see TREE_DEDUPLICATION_PLAN.md)');
+        console.error('check-tree-drift: ' + problems + ' drift problem(s) vs baseline (see docs/plans/TREE_DEDUPLICATION_PLAN.md)');
         process.exit(1);
     }
     if (check) console.log('check-tree-drift: drift matches baseline');

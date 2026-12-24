@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Index delta generator (INDEXER_PLAN.md §9 phase 6): diff two §2 index
+// Index delta generator (docs/plans/INDEXER_PLAN.md §9 phase 6): diff two §2 index
 // files of the SAME site and emit a delta — only the rows that are NEW or
 // CHANGED since the base — so the extension's importer can merge instead of
 // replacing. The delta file is schema 1 with `_meta.delta: true`; its tag

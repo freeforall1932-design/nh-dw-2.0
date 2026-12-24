@@ -1,5 +1,5 @@
 'use strict';
-// The indexer CLI (INDEXER_PLAN.md §3, Route A): walks nhentai's documented
+// The indexer CLI (docs/plans/INDEXER_PLAN.md §3, Route A): walks nhentai's documented
 // API v2 politely, appends gallery cards to a resumable job file, and maps
 // them into the §2 index text the Library tab imports.
 //
@@ -39,7 +39,7 @@ const { buildFullCatalogTextFromCompact, readCardsEnrichments } = require('./exp
 const DEFAULT_OUT_DIR = path.join(__dirname, 'indexes');
 const TAG_TYPES = ['tag', 'artist', 'group', 'character', 'parody', 'language']; // `category` has no §2 namespace
 
-const USAGE = `nhentai indexer (INDEXER_PLAN.md phase 2, Route A)
+const USAGE = `nhentai indexer (docs/plans/INDEXER_PLAN.md phase 2, Route A)
 
 Walk the API (one mode per run):
   --all                      walk the full catalog, newest first

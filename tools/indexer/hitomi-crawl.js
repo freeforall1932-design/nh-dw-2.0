@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Hitomi second-source crawler (INDEXER_PLAN.md §9 phase 6, "second sources":
+// Hitomi second-source crawler (docs/plans/INDEXER_PLAN.md §9 phase 6, "second sources":
 // hitomi galleries/<id>.js metadata is the easiest next). Route A node tool,
 // same conventions as crawl.js: resumable, rate-limited, testable offline.
 //

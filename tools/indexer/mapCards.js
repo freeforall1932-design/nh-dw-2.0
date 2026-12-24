@@ -1,5 +1,5 @@
 'use strict';
-// Pure mapping: API v2 gallery cards + tag dictionary -> INDEXER_PLAN.md §2
+// Pure mapping: API v2 gallery cards + tag dictionary -> docs/plans/INDEXER_PLAN.md §2
 // index text (schema 1). No network, no fs — test-crawl.js drives every
 // branch offline.
 //
