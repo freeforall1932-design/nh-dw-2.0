@@ -22,6 +22,7 @@ const {
     lastErrorMessage,
     normalizeRawConcurrency,
     pendingCompletionCount,
+    resetDownloadControlForTests,
     RAW_CONCURRENCY_DEFAULT,
     RAW_CONCURRENCY_MAX
 } = require('../build/test/background/downloadControl.js');
@@ -87,6 +88,7 @@ describe('download completion tracking', () => {
 
     afterEach(() => {
         delete globalThis.chrome;
+        resetDownloadControlForTests();
     });
 
     it('resolves ok only when the download reaches state complete', async () => {

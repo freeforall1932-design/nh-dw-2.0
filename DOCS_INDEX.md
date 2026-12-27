@@ -15,6 +15,11 @@ do not edit — superseded material lives in `WORKLIST.md`).
 | [`DEPENDENCY_MAINTENANCE.md`](DEPENDENCY_MAINTENANCE.md) | Dependency versions, audit policy, test counts | maintained |
 | [`SECURITY.md`](SECURITY.md) | Captures-in-history decision and purge recipe | maintained |
 | [`DOCS_INDEX.md`](DOCS_INDEX.md) | This index | maintained |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Setup, rules, what never to commit | maintained |
+| [`NHDW_Extension_v3.0.0/README.md`](NHDW_Extension_v3.0.0/README.md) | Chrome tree: build, tests, library page | maintained |
+| [`NHDW_Firefox_v1.0.0/README.md`](NHDW_Firefox_v1.0.0/README.md) | Firefox tree: build, tests, validator | maintained |
+| [`NHDW_Firefox_v1.0.0/PORTING_AUDIT.md`](NHDW_Firefox_v1.0.0/PORTING_AUDIT.md) | What differs between the Chrome and Firefox trees | maintained |
+| [`NHDW_Firefox_v1.0.0/FIREFOX_PARITY_PLAN.md`](NHDW_Firefox_v1.0.0/FIREFOX_PARITY_PLAN.md) | Firefox parity plan | active plan |
 
 ## `docs/plans/` (active plans)
 
@@ -34,6 +39,7 @@ do not edit — superseded material lives in `WORKLIST.md`).
 
 | File | Purpose | Status |
 | --- | --- | --- |
+| [`docs/guides/ARCHITECTURE.md`](docs/guides/ARCHITECTURE.md) | Components, message protocol, design rules | guide |
 | [`docs/guides/CAPTURE_GUIDE.md`](docs/guides/CAPTURE_GUIDE.md) | Capturing site structure for adapters | guide |
 | [`docs/guides/SITE_CAPTURE_GUIDE.md`](docs/guides/SITE_CAPTURE_GUIDE.md) | Site-capture walkthrough (used by `tools/test-capture-site-structure.js`) | guide |
 | [`docs/guides/DATA_COLLECTION_GUIDE.md`](docs/guides/DATA_COLLECTION_GUIDE.md) | Manual website-capture/data-collection task, step by step | guide |

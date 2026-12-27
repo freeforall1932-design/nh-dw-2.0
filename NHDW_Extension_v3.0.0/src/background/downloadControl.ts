@@ -331,6 +331,14 @@ export function pendingCompletionCount(): number {
     return waiters.size;
 }
 
+// Test isolation: drop module-level waiters and early-terminal records so a
+// suite that left downloads pending cannot resolve another suite's waits when
+// download ids repeat (ids are per browser session and restart in tests).
+export function resetDownloadControlForTests(): void {
+    waiters.clear();
+    recentTerminal.clear();
+}
+
 // Storage key for the §7 "bypass ask where to save" toggle (INDEXER_PLAN.md
 // phase 4): on, this extension's downloads pass saveAs:false so Chrome's
 // global ask-every-time preference no longer prompts for them. Off (the

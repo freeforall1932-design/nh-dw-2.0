@@ -242,10 +242,13 @@ export function ensureImageServers(tabId?: number | null): Promise<string[]> {
 // Status for the popup: the resolved server list and the origins that still
 // need the optional nhentai host grant (shown with a Grant access button —
 // permission requests require a user gesture, which only the popup has).
+// imageServers is the list jobs actually use (permission-filtered, same as
+// ensureImageServers). missingOrigins stays computed from the full resolved list:
+// those are the origins a Grant click would make usable.
 export async function getCdnStatus(): Promise<{ imageServers: string[]; missingOrigins: string[] }> {
     const servers = memoryCache !== null ? memoryCache.servers.slice() : DEFAULT_IMAGE_SERVERS.slice();
     return {
-        imageServers: servers,
+        imageServers: await permittedImageServers(servers),
         missingOrigins: await missingImageServerOrigins(servers)
     };
 }

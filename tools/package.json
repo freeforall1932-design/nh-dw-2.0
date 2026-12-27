@@ -4,9 +4,9 @@
   "private": true,
   "description": "Offline maintenance tools for the NHDW repository. No runtime dependencies; run with Node.js.",
   "engines": {
-    "node": ">=18"
+    "node": "^20.19.0 || ^22.13.0 || >=24.0.0"
   },
   "scripts": {
-    "test": "node test-find-site-references.js && node test-capture-site-structure.js && node indexer/test-crawl.js && node check-tree-drift.js --check"
+    "test": "node test-find-site-references.js && node test-capture-site-structure.js && node indexer/test-crawl.js && node check-tree-drift.js --check && node check-dep-parity.js && node check-doc-links.js"
   }
 }

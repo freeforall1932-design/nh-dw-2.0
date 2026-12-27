@@ -9,7 +9,8 @@ const {
     getAdapterForSite,
     getConfiguredSources,
     getAllAllowedImageHosts,
-    registerSource
+    registerSource,
+    unregisterSourceForTests
 } = require('../build/test/sources/index.js');
 const {
     isAllowedImageUrl,
@@ -99,9 +100,14 @@ describe('Site Registry (src/sources/index.ts)', () => {
         };
 
         registerSource(mockAdapter);
-        assert.strictEqual(getAdapterForSite('mocksite'), mockAdapter);
-        assert.strictEqual(getAdapterForUrl('https://mocksite.test/g/111'), mockAdapter);
-        assert.ok(getAllAllowedImageHosts().includes('img.mocksite.test'));
+        try {
+            assert.strictEqual(getAdapterForSite('mocksite'), mockAdapter);
+            assert.strictEqual(getAdapterForUrl('https://mocksite.test/g/111'), mockAdapter);
+            assert.ok(getAllAllowedImageHosts().includes('img.mocksite.test'));
+        } finally {
+            // Keep the registry at the built-in adapters for the rest of the run.
+            unregisterSourceForTests('mocksite');
+        }
     });
 });
 

@@ -25,6 +25,13 @@ export function registerSource(source: SiteAdapter): void {
     }
 }
 
+// Test isolation: remove a dynamically registered adapter so one suite cannot
+// leave a mock site in the registry for the next.
+export function unregisterSourceForTests(site: string): void {
+    const index = sources.findIndex((s) => s.site === site);
+    if (index >= 0) sources.splice(index, 1);
+}
+
 export function getSourceForUrl(url: string): SiteAdapter | null {
     return sources.find((source) => source.matchesUrl(url)) || null;
 }

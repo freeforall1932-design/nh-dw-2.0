@@ -34,3 +34,24 @@ expired; anything long-lived must be assumed compromised).
 
 Going forward: never commit `captures/`, `*.har`, `*.zip` or `*.rar`
 site dumps. `.gitignore` already excludes them.
+
+## Tracked captures and archives (review, December 2026)
+
+Two kinds of material were still tracked in the working tree and are now
+handled explicitly:
+
+- **Page dumps with live-looking tokens.** `5 website page source` (repo
+  root) is a `view-source:` dump of a third-party page. Its `csrf-token`
+  meta values and Cloudflare beacon `token` values were replaced with
+  `REDACTED` (December 2026). Rule: before a page dump is committed, redact
+  every `csrf-token` / `token` / `authorization` / cookie value, or keep the
+  dump untracked under `captures/` (ignored).
+- **RAR archives.** The `.rar` files under `old deprecated source code/`
+  (including two 15 MB parts of an unidentified archive) were removed from
+  Git's index and stay only on the maintainer's disk. `.gitignore` blocks
+  `*.rar` for new adds. Their findings are summarized in
+  `docs/archive/FOLDER_NAMING_STUDY.md`; the spec file `NHENTAI_API_V2.md`
+  remains tracked. The blobs are still in history (see the purge command
+  above, which also covers `*.rar`).
+
+Git history was not rewritten for either item.

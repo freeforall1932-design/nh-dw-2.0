@@ -30,6 +30,9 @@ on:
       - 'NHDW_Firefox_v1.0.0/package-lock.json'
       - 'NHDW_Firefox_v1.0.0/tsconfig*.json'
       - 'NHDW_Firefox_v1.0.0/webpack.config.js'
+      - 'tools/**'
+      - 'shared/**'
+      - '**/*.md'
       - '.github/workflows/extension-tests.yml'
   pull_request:
     paths:
@@ -59,6 +62,9 @@ on:
       - 'NHDW_Firefox_v1.0.0/package-lock.json'
       - 'NHDW_Firefox_v1.0.0/tsconfig*.json'
       - 'NHDW_Firefox_v1.0.0/webpack.config.js'
+      - 'tools/**'
+      - 'shared/**'
+      - '**/*.md'
       - '.github/workflows/extension-tests.yml'
 
 permissions:
@@ -121,3 +127,15 @@ jobs:
       - name: Mozilla validator (packaged file set)
         run: npm run lint:firefox
         working-directory: NHDW_Firefox_v1.0.0
+
+  tools:
+    name: Repository tools (offline checks, zero dependencies)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tools tests (site references, capture structure, indexer crawl, tree drift, dependency parity, doc links)
+        run: npm test
+        working-directory: tools
