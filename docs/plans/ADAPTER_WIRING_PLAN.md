@@ -4,7 +4,7 @@
 **Historical status:** Six existing-site captures informed this plan. This is
 an adapter reference, not evidence that Sasangeyou or DoujinDesu is implemented
 or that current reader markup and transfers still match. See the current scope
-in §6 and [WORKLIST.md](WORKLIST.md).
+in §6 and [WORKLIST.md](../../WORKLIST.md).
 
 ---
 
@@ -121,7 +121,7 @@ for the five non-nhentai listing hosts — see §6 step 3.
 
 This document's §§1–4 stay as the operative reference for
 adding **site #7+**: copy the matrix row, implement the interface, wire the
-six seams, follow [SITE_CAPTURE_GUIDE.md](SITE_CAPTURE_GUIDE.md) for sanitized samples first.
+six seams, follow [SITE_CAPTURE_GUIDE.md](../guides/SITE_CAPTURE_GUIDE.md) for sanitized samples first.
 
 ## 6. Adding site #7 (the live checklist)
 
@@ -138,7 +138,7 @@ behavior. This checklist is not evidence of new-site support.
 work in the Chromium tree first. Firefox porting is optional when low-effort
 and otherwise deferred; it does not block Chromium. Retain the Firefox tree,
 and if a Firefox change is released, give it its own manifest wiring and tests
-rather than implying unverified parity. See [WORKLIST.md](WORKLIST.md).
+rather than implying unverified parity. See [WORKLIST.md](../../WORKLIST.md).
 
 1. With an authorized non-sensitive example, record sanitized gallery/reader
    **and listing-page** structures and, only if needed, image hostnames and

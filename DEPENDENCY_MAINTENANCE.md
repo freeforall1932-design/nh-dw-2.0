@@ -31,6 +31,9 @@ Both maintained projects, `NHDW_Extension_v3.0.0/` and `NHDW_Firefox_v1.0.0/`:
 
 Firefox additionally:
 
+- Runtime **css-select 5 → 7** and **htmlparser2 10 → 11** (December 2026 review),
+  matching Chrome. These patch the production audit findings in
+  `universalChapter.ts` (HTML parsing of user-supplied pages).
 - web-ext **8.10.0 → 10.6.0** (manifest now `^10.6.0`). Its updated dependency
   tree removes the old rimraf/inflight, glob 7, uuid 8 and ESLint 8 chains.
 - A **scoped override** selects `web-ext > addons-linter` **10.13.0**. web-ext
@@ -48,27 +51,26 @@ another machine. Updating npm is not necessary just to run the extension.
 
 ## Verified results
 
+Re-measured in the December 2026 review pass (the earlier "5 → 0" and "16 → 0"
+figures were stale and are withdrawn):
+
 | Check | Chrome build | Firefox build |
 |---|---:|---:|
-| Full dependency audit findings, before → after | **5 → 0** | **16 → 0** |
-| Runtime-only audit findings | **0** | **0** |
-| Fresh-install deprecation warnings | **0** | **2**, described below |
-| Unit tests | **1107 pass / 4 pending** | **921 pass / 4 pending** |
-| Build, smoke, complete offline e2e | Pass | Pass, including 33 options tests |
+| `npm audit` (all dependencies) | **2 high**, both dev-only (jsdom → parse5) | **25**, all dev-only (web-ext chain) |
+| `npm audit --omit=dev` (runtime) | **0** | **0** (was 4 before the css-select/htmlparser2 bump) |
+| Fresh-install deprecation warnings (`npm ci`) | not re-measured this pass | **2**, described below |
+| Unit tests | **1115 pass / 4 pending** | **924 pass / 4 pending** |
+| Firefox validator (`lint:firefox`) | — | **0 errors / 0 notices / 40 warnings** |
 
-Fresh `npm ci --no-fund` succeeds with **both npm 10.9.8 and npm 12.0.2**;
-`npm ls --all` reports a valid tree. Firefox validator: **0 errors / 0 notices /
-30 existing advisory warnings**, a separate result from npm's install warnings.
-A safe fixture has no findings; deliberately unsafe innerHTML/eval fixtures
-still produce `UNSAFE_VAR_ASSIGNMENT` and `DANGEROUS_EVAL`. Unsigned 1.2.0
-packaging was rechecked; no browser/device or signing claim is made.
+**Changed in this pass (Firefox runtime dependencies):** `css-select`
+`^5.1.0 → ^7.0.0` and `htmlparser2` `^10.0.0 → ^11.0.0`, matching the Chrome
+tree, which already used the patched majors. The lockfile and `js/` bundles were
+regenerated. Both trees now run the same ranges; `tools/check-dep-parity.js`
+fails if shared dependency ranges diverge again.
 
-**All runtime dependency versions/integrities and rebuilt extension bundles
-are unchanged by this maintenance.** Prior PR #44 review / options fixes are
-preserved. No extension source, manifest, feature, release snapshot or CI
-workflow changes. The inactive historical `NHDW_Source_v3.0.0/` snapshot is not
-part of these results and was not rewritten; installing its old lockfile can
-still report outdated dependencies.
+The jsdom → parse5 finding (Chrome, dev-only) is not fixed: the fix is a breaking
+jsdom 31.x upgrade, scheduled as its own change. Test-only code paths are the only
+place it is reachable.
 
 Audits are a point-in-time check of published advisories, not a guarantee that
 all vulnerabilities have been discovered.
@@ -107,6 +109,17 @@ npm run test:e2e
 npm run lint:firefox
 npm run package:firefox
 ```
+
+Repository tooling (offline, zero dependencies; runs in CI once the pending
+workflow in `NHDW_Extension_v3.0.0/ci/pending-workflows/` is applied):
+
+```sh
+cd tools && npm test          # includes check-dep-parity and check-doc-links
+```
+
+Real-browser end-to-end (Chrome/Chromium on the local machine; not run in CI,
+see `ci/README.md`): `cd NHDW_Extension_v3.0.0 && npm run test:browser`.
+Firefox: `cd NHDW_Firefox_v1.0.0 && npm run test:browser`.
 
 `npm outdated` is useful for planning updates, not a reason to upgrade every
 package to its newest major. `npm fund` lists voluntary sponsorship links;

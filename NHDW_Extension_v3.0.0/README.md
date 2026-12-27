@@ -12,9 +12,9 @@ switching, import it in the new one and review Settings (API key/preferences
 are not in that backup). See the root README for recovery instructions.
 
 - **User docs:** root [`README.md`](../README.md) (features, install, usage, FAQ).
-- **Working rules:** [`SESSION_HANDOFF.md`](../SESSION_HANDOFF.md) (invariants + Do-not list) · [`WORKLIST.md`](../WORKLIST.md) (what's next) · [`IMPROVEMENT_BACKLOG.md`](../IMPROVEMENT_BACKLOG.md) (full specs + history).
-- **Multi-site adapter reference:** [`ADAPTER_WIRING_PLAN.md`](../ADAPTER_WIRING_PLAN.md).
-- **Visual asset planning brief:** [`ASSET_PLAN.md`](../ASSET_PLAN.md).
+- **Working rules:** [`SESSION_HANDOFF.md`](../docs/archive/SESSION_HANDOFF.md) (invariants + Do-not list) · [`WORKLIST.md`](../WORKLIST.md) (what's next) · [`IMPROVEMENT_BACKLOG.md`](../docs/archive/IMPROVEMENT_BACKLOG.md) (full specs + history).
+- **Multi-site adapter reference:** [`ADAPTER_WIRING_PLAN.md`](../docs/plans/ADAPTER_WIRING_PLAN.md).
+- **Visual asset planning brief:** [`ASSET_PLAN.md`](../docs/plans/ASSET_PLAN.md).
 - **CI rules:** [`ci/README.md`](ci/README.md) (workflow files are manual-commit only).
 
 ```bash

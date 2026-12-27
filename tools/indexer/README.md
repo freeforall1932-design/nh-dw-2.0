@@ -1,6 +1,6 @@
 # Library index tools — Route A
 
-Build the offline library index ([INDEXER_PLAN.md](../../INDEXER_PLAN.md) §2).
+Build the offline library index ([INDEXER_PLAN.md](../../docs/plans/INDEXER_PLAN.md) §2).
 `crawl.js` walks nhentai's **documented API v2** politely; `hitomi-crawl.js`
 maps hitomi's per-gallery metadata; `delta.js` diffs two index files into an
 updatable delta. All emit the `.jsonl` files the Library tab imports. Nothing

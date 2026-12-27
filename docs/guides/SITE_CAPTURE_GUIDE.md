@@ -16,7 +16,7 @@ whether an inline script contains the `ts_reader.run` marker, without copying th
 script contents. It does **not** click controls, send requests, read cookies or
 storage, or copy image data. Review the output before sharing: hostnames and
 structural names are retained, so remove any unexpected personal information.
-The same helper is also in [`tools/capture-site-structure.js`](tools/capture-site-structure.js).
+The same helper is also in [`tools/capture-site-structure.js`](../../tools/capture-site-structure.js).
 
 ## 1. Sasangeyou: the page that actually displays a chapter
 

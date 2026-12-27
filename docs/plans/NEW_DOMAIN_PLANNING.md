@@ -8,8 +8,8 @@
 
 This is the feasibility/planning notebook for owner-requested domains and
 related download strategies. The candidate roster remains
-[`new domain candidate`](new%20domain%20candidate) and
-[`CANDIDATE_SITES.md`](CANDIDATE_SITES.md). A planning entry does **not** mean
+[`new domain candidate`](../../new%20domain%20candidate) and
+[`CANDIDATE_SITES.md`](../archive/CANDIDATE_SITES.md). A planning entry does **not** mean
 a candidate is implemented, approved for release, or fully supported. The
 nhentai.net archive entry below analyzes an **existing**, unverified code path.
 
@@ -36,7 +36,7 @@ the candidate rosters; the report was not independently reproduced. Other
 lookalikes are deferred, not treated as equivalent to `.net` or to each other.
 Other supported-site feature work is not authorized by this nhentai request;
 Chromium archive progress and existing bug fixes are recorded in
-[WORKLIST.md](WORKLIST.md). See [scope](#nh-lookalike-scope).
+[WORKLIST.md](../../WORKLIST.md). See [scope](#nh-lookalike-scope).
 
 ### Browser priority
 
@@ -96,7 +96,7 @@ The title carried a Premium label, yet anonymous retrieval returned metadata and
 image references; neither image access nor entitlement to download was tested.
 A batch label appeared under **related series**, not established as belonging to
 this title. A current-title batch was not observed, but may have been omitted by
-conversion. No image bytes were fetched. The [sanitized semantic fixture](NHDW_Extension_v3.0.0/test/fixtures/sasangeyou/README.md)
+conversion. No image bytes were fetched. The [sanitized semantic fixture](../../NHDW_Extension_v3.0.0/test/fixtures/sasangeyou/README.md)
 contains fictional URLs and no media. The retrieval tool converted the pages to
 Markdown, so the fixture is **not raw HTML**, does not verify DOM selectors,
 and cannot prove a completed download or actual batch availability. A further
@@ -104,7 +104,7 @@ anonymous check of the site's public WordPress post endpoint returned a
 `content.rendered` string containing closing paragraph tags but no usable
 image list for this example; it did not expose the reader's rendered DOM. This
 is not a reason to infer that the actual chapter reader is empty. The
-[step-by-step capture guide](SITE_CAPTURE_GUIDE.md) gathers the missing browser
+[step-by-step capture guide](../guides/SITE_CAPTURE_GUIDE.md) gathers the missing browser
 structure without asking for a full HAR, media or secrets. A separate browser
 extension's [MangaReader-theme adapter](https://github.com/Banchon999/Image-Combine-Extension/pull/13)
 reports reading an embedded `ts_reader.run` image list on a **different** site;
@@ -112,8 +112,8 @@ the capture helper checks only whether that marker exists, not its contents.
 This is a useful hypothesis, not proof that Sasangeyou uses the same markup.
 That project is AGPL-3.0; no code was copied into this repository.
 
-**Offline Chromium groundwork:** [`chapterPlan.ts`](NHDW_Extension_v3.0.0/src/utils/chapterPlan.ts)
-and [`chapter-plan.test.js`](NHDW_Extension_v3.0.0/test/chapter-plan.test.js)
+**Offline Chromium groundwork:** [`chapterPlan.ts`](../../NHDW_Extension_v3.0.0/src/utils/chapterPlan.ts)
+and [`chapter-plan.test.js`](../../NHDW_Extension_v3.0.0/test/chapter-plan.test.js)
 consume normalized, explicitly ordered chapter/page references without network
 access. They retain ordered reader references and report advertised page-count
 discrepancies; they never infer a server, truncate pages, or mix server lists.
@@ -124,7 +124,7 @@ when all supplied alternatives are explicitly expired too. The caller must
 establish that its option list is complete. Blocked, unverified, unobserved,
 foreign, incomplete or scope-ambiguous evidence requires review.
 
-[`sasangeyouReaderCandidate.ts`](NHDW_Extension_v3.0.0/src/parsing/sasangeyouReaderCandidate.ts)
+[`sasangeyouReaderCandidate.ts`](../../NHDW_Extension_v3.0.0/src/parsing/sasangeyouReaderCandidate.ts)
 parses a hypothetical `ts_reader.run` JSON object without executing script,
 offers candidate server lists, and requires one to be selected from the same
 in-memory snapshot. Tests use only synthetic data: they do not establish that
@@ -313,7 +313,7 @@ is not established as a unique Sasangeyou title or chapter identifier.
    must result in a clear manual-handoff/unsupported state, not retries that
    try to defeat them. Video-only and executable-download integration remain
    outside the current comic-archive scope until the owner explicitly chooses
-   otherwise ([candidate scope](CANDIDATE_SITES.md#4-scope--the-swap-decision-2026-09-24-owner-directed)).
+   otherwise ([candidate scope](../archive/CANDIDATE_SITES.md#4-scope--the-swap-decision-2026-09-24-owner-directed)).
 
 For games, never automatically run an installer, APK, archive or script; make
 platform and variant an explicit user choice and warn that external files are
@@ -689,7 +689,7 @@ copyleft obligations before incorporating third-party implementation code.
       single-chapter title/reader, one multi-chapter title/reader, a listing
       including pagination, and examples of each external-link section. Record
       structural HTML/DOM and hostnames/status/content types, not image/file
-      bytes. Follow [`CAPTURE_GUIDE.md`](CAPTURE_GUIDE.md); redact cookies,
+      bytes. Follow [`CAPTURE_GUIDE.md`](../guides/CAPTURE_GUIDE.md); redact cookies,
       authorization, signed queries, fragments/keys, personal information and
       unrelated browsing data. Never commit media or secrets.
 - [ ] Compare raw response HTML with rendered DOM and the ordered reader list;
@@ -873,7 +873,7 @@ independently verified byte comparison.
    change, an eligible synthetic Hitomi job with the global option enabled
    POSTed its numeric ID to the nhentai.net endpoint and saved the mocked
    response under the requested name. Both
-   [`Downloader.ts`](NHDW_Extension_v3.0.0/src/background/Downloader.ts)
+   [`Downloader.ts`](../../NHDW_Extension_v3.0.0/src/background/Downloader.ts)
    copies now require a matching canonical adapter, metadata site/ID and
    independent URL/job identity before an archive request, plus a flat layout
    and inspectable empty writer. Ambiguous legacy jobs fall back to pages.
@@ -923,7 +923,7 @@ The extension already uses the site's `#download` element as an **insertion
 anchor** for its own on-page controls in `src/utils/titleBookmark.ts`. We have
 not observed an authorized click or its network flow; the selector does not
 prove how the website's button works, which formats it offers, whether it uses
-this API, or what account access it requires. A [capture guide](SITE_CAPTURE_GUIDE.md)
+this API, or what account access it requires. A [capture guide](../guides/SITE_CAPTURE_GUIDE.md)
 now describes how to observe the normal button action without sharing credentials
 or signed URLs. Leave that site-owned button untouched. Integrate the documented API behind the **extension's** actions, not
 by silently clicking, replacing or intercepting the site's button. A user can
@@ -1084,7 +1084,7 @@ memory. Do not log or persist that key or signed delivery URLs.
    same-file-size observation is useful but does not establish byte identity or
    original-upload provenance.
    Also audit PDF-quality wording for conversions. Previous owner decisions
-   in [WORKLIST.md](WORKLIST.md) items 74/75 remain relevant for other sites;
+   in [WORKLIST.md](../../WORKLIST.md) items 74/75 remain relevant for other sites;
    the new `.net` request is not permission to switch those sites' pipeline or
    reintroduce generic lite/source buttons. Do not label the `.net` archive
    lower- or higher-quality until the comparison below has been performed.

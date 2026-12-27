@@ -57,10 +57,12 @@ export module utils
     // to produce "gallery-<id>" so the user can still identify the origin of the file.
     export function cleanName(name: string, replaceSpaces: boolean, fallbackId?: string): string {
         let newName = name.split('').filter(e => !invalidCharacter.includes(e)).join('');
+        // Dots are only a problem at the end of a name (Windows silently strips
+        // trailing dots/spaces, which makes "Vol. 1." and "Vol. 1" collide and
+        // breaks "..."-only names). Interior dots ("Vol. 1", "1.5") are kept.
+        newName = newName.trim().replace(/\.+$/, '').trim();
         if (replaceSpaces) {
-            newName = newName.trim().replace(/ +/g, '_');
-        } else {
-            newName = newName.trim();
+            newName = newName.replace(/ +/g, '_');
         }
         // Windows reserves a handful of device names regardless of extension
         // (CON.zip, PRN.jpg, COM1.png, ...). Prefix them so Chrome can still
@@ -126,7 +128,7 @@ export module utils
     }
 
     let invalidCharacter: Array<string> = [
-        '/', '\\', '?', '%', '*', ':', '|', '"', '<', '>', '.'
+        '/', '\\', '?', '%', '*', ':', '|', '"', '<', '>'
     ]
 
     // Windows device names that cannot be used as file/folder names even with

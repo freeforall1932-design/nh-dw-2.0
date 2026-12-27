@@ -23,14 +23,21 @@ export function encodeWebUiQuery(query: Record<string, string | number | boolean
     return parts.join("&");
 }
 
-const requests = new WeakMap<Response, { timer: ReturnType<typeof setTimeout> | null; timedOut: () => boolean }>();
+// Per-response abort handle, kept so a body reader can arm its own timeout.
+// The header-phase timer is cleared as soon as fetch settles, so a caller that
+// uses the raw Response never gets a stale timer that later misreports a read.
+const requests = new WeakMap<Response, { controller: AbortController | null; timeoutMs: number }>();
 
-function release(response: Response): boolean {
+interface BodyTimeout { stop(): void; timedOut(): boolean; }
+
+function armBodyTimeout(response: Response): BodyTimeout {
     const info = requests.get(response);
-    if (!info) return false;
-    if (info.timer !== null) clearTimeout(info.timer);
     requests.delete(response);
-    return info.timedOut();
+    if (!info || !info.controller) return { stop() {}, timedOut: () => false };
+    let timedOut = false;
+    const controller = info.controller;
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, info.timeoutMs);
+    return { stop: () => clearTimeout(timer), timedOut: () => timedOut };
 }
 
 export async function webUiRequest(base: string, route: string, options: WebUiRequestOptions = {}): Promise<Response> {
@@ -55,8 +62,9 @@ export async function webUiRequest(base: string, route: string, options: WebUiRe
             method: options.method || "GET", headers, body, credentials: "omit", cache: "no-store", redirect: "error",
             signal: controller ? controller.signal : undefined,
         });
-        if (response && typeof response === "object") requests.set(response, { timer, timedOut: () => timedOut });
-        else if (timer !== null) clearTimeout(timer);
+        // Headers arrived: stop the header-phase timer. Body reads re-arm it.
+        if (timer !== null) clearTimeout(timer);
+        if (response && typeof response === "object") requests.set(response, { controller, timeoutMs });
         return response;
     } catch (_) {
         if (timer !== null) clearTimeout(timer);
@@ -85,7 +93,7 @@ async function errorDetail(response: Response): Promise<string> {
 
 export async function readWebUiJson(response: Response, label: string = "Translator", token: string = ""): Promise<any> {
     if (!response || typeof response.status !== "number") throw new Error(label + " API returned an unreadable response.");
-    let timedOut = false;
+    const bodyTimeout = armBodyTimeout(response);
     try {
         if (response.status < 200 || response.status >= 300) {
             const detail = await errorDetail(response);
@@ -99,14 +107,14 @@ export async function readWebUiJson(response: Response, label: string = "Transla
         if (typeof data.error === "string" && data.error) throw new Error(data.error.slice(0, 500));
         return data;
     } catch (error) {
-        timedOut = requests.get(response) ? requests.get(response)!.timedOut() : false;
-        if (timedOut) throw new Error(label + " request timed out. Check the tunnel or open the Web UI.");
+        if (bodyTimeout.timedOut()) throw new Error(label + " request timed out. Check the tunnel or open the Web UI.");
         throw error;
-    } finally { release(response); }
+    } finally { bodyTimeout.stop(); }
 }
 
 export async function readWebUiBlob(response: Response, label: string = "Translator", token: string = ""): Promise<Blob> {
     if (!response || typeof response.status !== "number") throw new Error(label + " API returned an unreadable response.");
+    const bodyTimeout = armBodyTimeout(response);
     try {
         if (response.status < 200 || response.status >= 300) {
             const detail = await errorDetail(response);
@@ -118,8 +126,7 @@ export async function readWebUiBlob(response: Response, label: string = "Transla
         try { const blob = await response.blob(); if (!blob || blob.size === 0) throw new Error("empty file"); return blob; }
         catch (_) { throw new Error(label + " returned an empty or unreadable file."); }
     } catch (error) {
-        const info = requests.get(response);
-        if (info && info.timedOut()) throw new Error(label + " request timed out. Check the tunnel or open the Web UI.");
+        if (bodyTimeout.timedOut()) throw new Error(label + " request timed out. Check the tunnel or open the Web UI.");
         throw error;
-    } finally { release(response); }
+    } finally { bodyTimeout.stop(); }
 }

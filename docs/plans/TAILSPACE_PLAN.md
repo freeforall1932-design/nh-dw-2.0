@@ -1,7 +1,7 @@
 # Tailspace — the current focus
 
 DoujinDesu and Sasangeyou are on hold (see the likelihood table in
-[EXTENSION_PARSER_RESEARCH.md](EXTENSION_PARSER_RESEARCH.md#6-how-likely-is-each-site-now)).
+[EXTENSION_PARSER_RESEARCH.md](../archive/EXTENSION_PARSER_RESEARCH.md#6-how-likely-is-each-site-now)).
 Tailspace is the site this build is aimed at.
 
 **Status (2026-11-25, Chromium 3.15.0 / Firefox 1.8.0):** Tailspace is a

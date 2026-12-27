@@ -144,7 +144,7 @@ script holding the page list — the tool now handles both. A capture is only ne
 to confirm the *variant* on this domain, so it is worth 2 minutes, not a session:
 open one ordinary chapter, run the benchmark, and say whether the review shows
 images or "read from the reader's own embedded page list". Details:
-[EXTENSION_PARSER_RESEARCH.md](EXTENSION_PARSER_RESEARCH.md).
+[EXTENSION_PARSER_RESEARCH.md](../archive/EXTENSION_PARSER_RESEARCH.md).
 
 ### 1b. `sasangeyou.net` — full capture (only if the benchmark is unclear)
 
@@ -161,7 +161,7 @@ images or "read from the reader's own embedded page list". Details:
 ### 2. `tailspace.com`
 
 > **Probably not needed any more (2026-11-25).** The tool now reads Tailspace's
-> own page data (see [TAILSPACE_PLAN.md](TAILSPACE_PLAN.md)). Do the five-minute
+> own page data (see [TAILSPACE_PLAN.md](../plans/TAILSPACE_PLAN.md)). Do the five-minute
 > live check there first. Capture the reader as below only if that check shows the
 > page-data path failing.
 
@@ -177,7 +177,7 @@ images or "read from the reader's own embedded page list". Details:
 
 Its extension uses an API whose JSON is encrypted with an hour-derived key, so a
 static whole-title read is **not** supported here by design (see
-[EXTENSION_PARSER_RESEARCH.md](EXTENSION_PARSER_RESEARCH.md#doujindesuxxx--reader-api-encrypted-on-purpose)).
+[EXTENSION_PARSER_RESEARCH.md](../archive/EXTENSION_PARSER_RESEARCH.md#doujindesuxxx--reader-api-encrypted-on-purpose)).
 Capture the rendered reader only: open one chapter, scroll to the bottom, and
 capture the container the site's own JavaScript filled in. The panel path for this
 site is *Use open chapter*, one chapter at a time.
@@ -199,7 +199,7 @@ site is *Use open chapter*, one chapter at a time.
   `https://mirrored.to/…`). Do not open a mirror, do not solve anything.
 - This capture is only so I can describe the directory. There is no automation of
   mirrors or shorteners in the plan — see
-  [SITE_DOWNLOAD_CONTROL_EFFORT.md](SITE_DOWNLOAD_CONTROL_EFFORT.md).
+  [SITE_DOWNLOAD_CONTROL_EFFORT.md](../archive/SITE_DOWNLOAD_CONTROL_EFFORT.md).
 
 ### 5. Yurilab
 

@@ -122,7 +122,7 @@ order, drops anything that is not a public HTTPS URL, and the review says:
 If the selector *does* match images, the script is ignored: a normal reader is
 never second-guessed. This is what makes a whole title inspectable in one pass on
 that site family; the reference behaviour comes from the open-source extension’s
-parser (see [EXTENSION_PARSER_RESEARCH.md](EXTENSION_PARSER_RESEARCH.md)).
+parser (see [EXTENSION_PARSER_RESEARCH.md](../archive/EXTENSION_PARSER_RESEARCH.md)).
 
 A site that encrypts its reader API (DoujinDesu does, with an hour-derived key) is
 **not** handled this way on purpose — that would be reproducing a scraping
@@ -379,7 +379,7 @@ changed tab, an unapproved host and a stale inspection are never retried.
 
 A full audit (memory, retry, resume, CBZ metadata, inner-scroll containers,
 iframes, tiny images, host approvals, release hygiene) is recorded in
-[WORKLIST.md](WORKLIST.md#audit-2026-10-30--gaps-found-now-not-previously-recorded),
+[WORKLIST.md](../../WORKLIST.md#audit-2026-10-30--gaps-found-now-not-previously-recorded),
 together with the sanitized evidence and decisions still needed. Closed since:
 tiny/placeholder images, inner-scroll containers, remembered hosts, resume, the
 log and the benchmark.
@@ -389,7 +389,7 @@ Still open, in order of what unblocks most:
 - **A real-browser run** — nothing in the chapter tool has been exercised
   against a live site. Press **Run benchmark and save log**, which also exercises
   the page's own controls (`uiSelfTest.ts`), and keep the file.
-- **Per-site captures** ([DATA_COLLECTION_GUIDE.md](DATA_COLLECTION_GUIDE.md)) —
+- **Per-site captures** ([DATA_COLLECTION_GUIDE.md](../guides/DATA_COLLECTION_GUIDE.md)) —
   the owner's manual extraction task: setup, chapter-list capture, reader
   capture, six questions per reader, per-site walkthrough. Without one, every site
   runs on the generic selector defaults.
@@ -407,7 +407,7 @@ Still open, in order of what unblocks most:
   `chapters.html?tab=<source tab>` because Firefox has no side panel.
 
 The dropped "use the site's own Download control" idea is archived in
-[SITE_DOWNLOAD_CONTROL_EFFORT.md](SITE_DOWNLOAD_CONTROL_EFFORT.md); do not
+[SITE_DOWNLOAD_CONTROL_EFFORT.md](../archive/SITE_DOWNLOAD_CONTROL_EFFORT.md); do not
 re-propose it without a sanitized anchor capture *and* a new owner decision.
 
 ## Limits (do not overstate this feature)
@@ -426,7 +426,7 @@ re-propose it without a sanitized anchor capture *and* a new owner decision.
   no cookie or header forgery.
 - **No site-provided batch.** This route deliberately ignores batch links,
   mirror/file hosts and shorteners. The existing offline
-  [`chapterPlan.ts`](NHDW_Extension_v3.0.0/src/utils/chapterPlan.ts) still says a
+  [`chapterPlan.ts`](../../NHDW_Extension_v3.0.0/src/utils/chapterPlan.ts) still says a
   usable same-title batch has priority; that preference is stated in the UI but
   not automated here.
 - **No download history, and metadata is minimal.** Nothing is written to the

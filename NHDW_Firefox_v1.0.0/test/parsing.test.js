@@ -275,7 +275,18 @@ describe('GalleryEmbed', () => {
 
 describe('utils', () => {
     it('cleanName removes characters Chrome rejects in filenames', () => {
-        assert.strictEqual(utils.cleanName('a/b\\c?d%e*f:g|h"i<j>k.l', false), 'abcdefghijkl');
+        assert.strictEqual(utils.cleanName('a/b\\c?d%e*f:g|h"i<j>k.l', false), 'abcdefghijk.l');
+    });
+
+    it('cleanName keeps interior dots and strips trailing dots', () => {
+        assert.strictEqual(utils.cleanName('Vol. 1', false), 'Vol. 1');
+        assert.strictEqual(utils.cleanName('1.5', false), '1.5');
+        assert.strictEqual(utils.cleanName('Title...', false), 'Title');
+        assert.strictEqual(utils.cleanName('Title. ', false), 'Title');
+        assert.strictEqual(utils.cleanName('Vol. 1', true), 'Vol._1');
+        // Dot-only names become empty and use the fallback.
+        assert.strictEqual(utils.cleanName('...', false, '123'), 'gallery-123');
+        assert.strictEqual(utils.cleanName('..', false), 'untitled');
     });
 
     it('cleanName replaces spaces with underscores when requested', () => {

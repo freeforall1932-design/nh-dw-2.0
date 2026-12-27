@@ -331,6 +331,14 @@ export function pendingCompletionCount(): number {
     return waiters.size;
 }
 
+// Test isolation: drop module-level waiters and early-terminal records so a
+// suite that left downloads pending cannot resolve another suite's waits when
+// download ids repeat (ids are per browser session and restart in tests).
+export function resetDownloadControlForTests(): void {
+    waiters.clear();
+    recentTerminal.clear();
+}
+
 // Start one browser download: record the requested name for the
 // onDeterminingFilename guard, start it and bind the id. Rejects with an
 // Error naming the reason when the browser refuses to create the download.
