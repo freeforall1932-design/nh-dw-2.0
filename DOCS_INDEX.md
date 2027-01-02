@@ -27,6 +27,8 @@ do not edit — superseded material lives in `WORKLIST.md`).
 | --- | --- | --- |
 | [`docs/plans/INDEXER_PLAN.md`](docs/plans/INDEXER_PLAN.md) | Offline indexer design (index format, delta files, crawl) | active plan |
 | [`docs/plans/LIBRARIAN_AND_MULTIROOT_PLAN.md`](docs/plans/LIBRARIAN_AND_MULTIROOT_PLAN.md) | Librarian / multi-root library design | active plan |
+| [`docs/plans/UPSCALER_AND_SORTER_SLOTS_PLAN.md`](docs/plans/UPSCALER_AND_SORTER_SLOTS_PLAN.md) | Manga Upscale (5012) + Library Sorter (5013) slot wiring record | active plan |
+| [`docs/plans/KOBOLDCPP_REMAINING_FOR_NHDW.md`](docs/plans/KOBOLDCPP_REMAINING_FOR_NHDW.md) | KoboldCpp re-read: everything still remaining for nh-dw, categorized | active plan |
 | [`docs/plans/NEW_DOMAIN_PLANNING.md`](docs/plans/NEW_DOMAIN_PLANNING.md) | New-domain (server archive) planning and safety analysis | active plan |
 | [`docs/plans/MULTISITE_V4_PLAN.md`](docs/plans/MULTISITE_V4_PLAN.md) | Multi-site expansion decision record | active plan |
 | [`docs/plans/TAILSPACE_PLAN.md`](docs/plans/TAILSPACE_PLAN.md) | Tailspace adapter plan | active plan |

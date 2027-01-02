@@ -13,7 +13,35 @@ everything lives now. Older handoffs/backlogs are preserved under
   checks in the downloader, TypeScript 5.9 with stricter flags,
   Redraw request timeouts, `tools/` guardrails and atomic writes,
   live CI workflow applied, captures/zips untracked.
-- Test suites: Chrome 1107 passing / 4 pending; Firefox 921 / 4.
+- Upscale (5012) + Library Sorter (5013) slots wired in the Chrome tree
+  (branch `arena/e00d3b06-nh-dw-2-0`): `upscaleEndpoint.ts` +
+  `sorterEndpoint.ts` cloned from the Redraw template, Settings panels,
+  26 new endpoint tests; live-verified against the real
+  `manga-picture-upscale` slot server (single-image lanczos). Strip mode
+  fails on ffmpeg 9.0.2 in the koboldcpp slot itself (image2 muxer pattern)
+  — fix belongs there. Record: `docs/plans/UPSCALER_AND_SORTER_SLOTS_PLAN.md`.
+- KoboldCpp re-read inventory: `docs/plans/KOBOLDCPP_REMAINING_FOR_NHDW.md`.
+  Landed with it: N1 extension-origin display/Copy for slot `--cors-origin`
+  allowlists, sorter start-page link + `/api/doctor` client/UI.
+  Owner sequence (2027-01-02): sorter UI pass first — landed: all leftover
+  sorter routes (rules/models/review-stage) + upscale extras
+  (models/drive-info/build dry-run), media review two-pane UI, full Mihon
+  trade-window with server+local staging persistence, taxonomy chips in
+  Browse (empty until the slot's rules load; chips, never match conditions).
+  Then on the worklist, in order: Librarian amendments R1/R2/R4/R5 (landed 2027-01-02) → Phase 8
+  `sliceHarvest` pack IO + Slice Builder (landed; harvest/multisrc remain) → Phases 9–10 Chat/Task → operator-side Phase 0/P0/P1
+  live runs. `.pack` semantics owner-specified 2027-01-02: optional
+  feature, start/count sliders 1–1000 clamped to the title's length
+  (complete pack = full download when the whole title fits; otherwise a
+  partial pack partial-read by both user Preview and Librarian sample
+  stage — never loose pages). A pack is literally the download constrained
+  by the sliders, stored chunked a few pages per load. Core resolver +
+  chunk codec landed in `src/library/samplePack.ts` (R3 freeze = chunked
+  legacy headers, ≤128 bytes each; koboldcpp chunk discovery is P1).
+  Context default
+  §8.3 decided 2027-01-02: `CustomCtxSize` 24576 (24k) default, 16384 fallback. Video-enhancer 5011
+  declined/out-of-scope (owner: nh-dw is static-image only).
+- Test suites: Chrome 1181 passing / 4 pending; Firefox 921 / 4.
   Smoke, offline e2e and Firefox lint green in both trees.
 - Shared-code groundwork: `shared/src/` is the source of truth for
   shared modules; Chrome consumes the first tranche (see the
