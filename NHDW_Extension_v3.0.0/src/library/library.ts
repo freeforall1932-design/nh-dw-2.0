@@ -52,6 +52,8 @@ import { normalizeLibrarianToken, normalizeLibrarianUrl, normalizeTranslatorToke
 import { downloadTranslationFile, getTranslationStatus, isTerminalTranslation, startLibraryTranslation, startUploadTranslation, supportedTranslationFile, TranslationStatus } from "./translatorJobs";
 import { fetchLibrarianThumbnail, librarianThumbKey, LibrarianItem, searchLibrarian } from "./librarianEndpoint";
 import { normalizeRedrawUrl, probeRedraw, redrawImage, REDRAW_URL_STORAGE, REDRAW_TOKEN_STORAGE, REDRAW_TOKEN_URL_STORAGE } from "./redrawEndpoint";
+import { normalizeUpscaleUrl, probeUpscale, upscaleImage, UPSCALE_URL_STORAGE, UPSCALE_TOKEN_STORAGE, UPSCALE_TOKEN_URL_STORAGE, UpscaleOptions } from "./upscaleEndpoint";
+import { classifyImage, fetchReviewQueue, normalizeSorterUrl, probeSorter, sortMihonBackup, submitReviewAnswers, SORTER_URL_STORAGE, SORTER_TOKEN_STORAGE, SORTER_TOKEN_URL_STORAGE, SorterHealth, SorterReviewAnswer, SorterReviewQueue } from "./sorterEndpoint";
 import { chooseVolume, dataRootSupported, forgetVolume, regrantVolume, rememberVolumeObservations, renameVolume, setPrimaryVolume, volumeStates, VolumeState } from "./volumeManager";
 import { cleanDuplicates, DuplicateGroup, moveUniqueAsset, redundantCopies, scanVolumeDuplicates, VolumeAsset } from "./volumeReconcile";
 import { composeGalleryKey, toGalleryKey } from "../utils/siteKeys";
@@ -2147,8 +2149,319 @@ function wireRedraw(): void {
     updateRun();
 }
 
+function wireUpscale(): void {
+    const urlInput = $("upscaleUrl") as HTMLInputElement;
+    const tokenInput = $("upscaleToken") as HTMLInputElement;
+    const settingsStatus = $("upscaleSettingsStatus");
+    const runStatus = $("upscaleRunStatus");
+    const imageInput = $("upscaleImageFile") as HTMLInputElement;
+    const runButton = $("upscaleRun") as HTMLButtonElement;
+    const downloadBlob = (blob: Blob, filename: string) => {
+        const objectUrl = URL.createObjectURL(blob); const anchor = document.createElement("a");
+        anchor.href = objectUrl; anchor.download = filename;
+        document.body.appendChild(anchor); anchor.click(); anchor.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+    };
+    let savedUrl = "";
+    let busy = false;
+    let healthKey = "";
+    const currentHealthKey = () => { try { return normalizeUpscaleUrl(urlInput.value) + "\n" + tokenInput.value.trim(); } catch (_) { return ""; } };
+    const setSettings = (message: string, bad = false) => { settingsStatus.textContent = message; settingsStatus.className = bad ? "hint bad" : "hint"; };
+    const updateRun = () => { runButton.disabled = busy || !healthKey || healthKey !== currentHealthKey() || !imageInput.files?.length; };
+    try {
+        chrome.storage.local.get({ [UPSCALE_URL_STORAGE]: "", [UPSCALE_TOKEN_STORAGE]: "", [UPSCALE_TOKEN_URL_STORAGE]: "" }, (data: any) => {
+            try {
+                savedUrl = normalizeUpscaleUrl(data?.[UPSCALE_URL_STORAGE]);
+                const binding = normalizeUpscaleUrl(data?.[UPSCALE_TOKEN_URL_STORAGE]);
+                urlInput.value = savedUrl;
+                tokenInput.value = data?.[UPSCALE_TOKEN_STORAGE] && binding === savedUrl ? String(data[UPSCALE_TOKEN_STORAGE]) : "";
+                setSettings(savedUrl ? "Upscale URL and settings loaded locally." : "No Upscale URL saved.");
+            } catch (error) { setSettings(error instanceof Error ? error.message : "Saved Upscale settings are invalid.", true); }
+        });
+    } catch (_) { /* session entry remains available */ }
+    urlInput.addEventListener("input", () => {
+        healthKey = "";
+        try { if (normalizeUpscaleUrl(urlInput.value) !== savedUrl) tokenInput.value = ""; } catch (_) { tokenInput.value = ""; }
+        setSettings(urlInput.value.trim() === savedUrl ? "Saved Upscale settings. Test the connection before running." : "Unsaved Upscale settings."); updateRun();
+    });
+    tokenInput.addEventListener("input", () => { healthKey = ""; updateRun(); setSettings("Token changed. Test the connection before running."); });
+    $("upscaleSave").addEventListener("click", () => {
+        try {
+            const url = normalizeUpscaleUrl(urlInput.value);
+            const token = tokenInput.value.trim();
+            if (token.length > 2048 || /[^\x20-\x7e]/.test(token)) throw new Error("Upscale token must be printable ASCII (up to 2048 characters).");
+            chrome.storage.local.set({ [UPSCALE_URL_STORAGE]: url, [UPSCALE_TOKEN_STORAGE]: token, [UPSCALE_TOKEN_URL_STORAGE]: token ? url : "" }, () => {
+                if (chrome.runtime?.lastError) { setSettings("Could not save Upscale settings.", true); return; }
+                savedUrl = url; healthKey = ""; updateRun(); setSettings(url ? "Upscale URL and token saved locally. Test the connection before running." : "Upscale settings cleared.");
+            });
+        } catch (error) { setSettings(error instanceof Error ? error.message : "Invalid Upscale settings.", true); }
+    });
+    $("upscaleClear").addEventListener("click", () => {
+        urlInput.value = ""; tokenInput.value = "";
+        healthKey = ""; updateRun();
+        chrome.storage.local.set({ [UPSCALE_URL_STORAGE]: "", [UPSCALE_TOKEN_STORAGE]: "", [UPSCALE_TOKEN_URL_STORAGE]: "" }, () => { savedUrl = ""; setSettings("Upscale settings cleared."); });
+    });
+    $("upscaleTest").addEventListener("click", () => {
+        try {
+            const url = normalizeUpscaleUrl(urlInput.value); const token = tokenInput.value.trim();
+            healthKey = ""; updateRun(); setSettings("Checking Upscale slot…");
+            void probeUpscale(url, token, window.fetch.bind(window)).then((result) => {
+                if (currentHealthKey() !== url + "\n" + token) return;
+                healthKey = url + "\n" + token;
+                const cap = result.maxUploadBytes > 0 ? " Upload limit ≈" + Math.round(result.maxUploadBytes / 1048576) + " MB." : "";
+                setSettings("Connected to MangaPictureUpscale v" + result.version + ". " + (result.learnedBackendConfigured ? "Learned backend configured." : "No learned backend configured — results are lanczos resizes.") + cap);
+                updateRun();
+            }).catch((error) => {
+                if (currentHealthKey() !== url + "\n" + token) return;
+                healthKey = ""; updateRun(); setSettings(error instanceof Error ? error.message : "Upscale connection failed.", true);
+            });
+        } catch (error) { setSettings(error instanceof Error ? error.message : "Enter a valid Upscale URL.", true); }
+    });
+    imageInput.addEventListener("change", updateRun);
+    runButton.addEventListener("click", () => {
+        if (busy) return;
+        if (!healthKey || healthKey !== currentHealthKey()) { runStatus.textContent = "Test the Upscale connection successfully before submitting files."; updateRun(); return; }
+        const image = imageInput.files?.[0];
+        if (!image) return;
+        let url = "";
+        try { url = normalizeUpscaleUrl(urlInput.value); if (!url) throw new Error("Save an Upscale URL in Settings first."); }
+        catch (error) { runStatus.textContent = error instanceof Error ? error.message : "Upscale URL is invalid."; return; }
+        const intOrUndefined = (id: string) => {
+            const raw = ($(id) as HTMLInputElement).value.trim();
+            return raw === "" ? undefined : Number(raw);
+        };
+        const format = ($("upscaleFormat") as HTMLSelectElement).value;
+        const options: UpscaleOptions = {
+            contentType: ($("upscaleContentType") as HTMLSelectElement).value,
+            scale: Number(($("upscaleScale") as HTMLSelectElement).value),
+            format,
+            upscaleModel: ($("upscaleModel") as HTMLInputElement).value.trim() || undefined,
+            stripHeight: intOrUndefined("upscaleStripHeight"),
+            overlap: intOrUndefined("upscaleOverlap"),
+        };
+        busy = true; updateRun(); runStatus.textContent = "Uploading the selected image to the Upscale slot…";
+        void upscaleImage(url, image, options, tokenInput.value.trim(), window.fetch.bind(window)).then((result) => {
+            const stem = image.name.replace(/\.[^.]*$/, "") || "page";
+            const ext = format === "jpg" ? "jpg" : format;
+            downloadBlob(result.blob, stem + ".upscaled-" + (result.scale || String(options.scale || 2)) + "x." + ext);
+            runStatus.textContent = result.model && result.model !== "none"
+                ? "Upscale finished with model " + result.model + ". The result was downloaded as a new file; the source remains unchanged."
+                : "Upscale finished (lanczos resize — no learned model). The result was downloaded as a new file; the source remains unchanged.";
+        }).catch((error) => { runStatus.textContent = error instanceof Error ? error.message : "Upscale failed."; })
+            .then(() => { busy = false; updateRun(); });
+    });
+    updateRun();
+}
+
+function wireSorter(): void {
+    const urlInput = $("sorterUrl") as HTMLInputElement;
+    const tokenInput = $("sorterToken") as HTMLInputElement;
+    const settingsStatus = $("sorterSettingsStatus");
+    const runStatus = $("sorterRunStatus");
+    const reviewStatus = $("sorterReviewStatus");
+    const resultPre = $("sorterResult");
+    const backupInput = $("sorterBackupFile") as HTMLInputElement;
+    const classifyInput = $("sorterClassifyFile") as HTMLInputElement;
+    const runButton = $("sorterRun") as HTMLButtonElement;
+    const classifyButton = $("sorterClassifyRun") as HTMLButtonElement;
+    const reviewLoadButton = $("sorterReviewLoad") as HTMLButtonElement;
+    const reviewCommitButton = $("sorterReviewCommit") as HTMLButtonElement;
+    const reviewHost = $("sorterReviewHost");
+    const downloadBlob = (blob: Blob, filename: string) => {
+        const objectUrl = URL.createObjectURL(blob); const anchor = document.createElement("a");
+        anchor.href = objectUrl; anchor.download = filename;
+        document.body.appendChild(anchor); anchor.click(); anchor.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+    };
+    let savedUrl = "";
+    let busy = false;
+    let healthKey = "";
+    let health: SorterHealth | null = null;
+    let sortedBlob: Blob | null = null;
+    let sortedJob = "";
+    let reviewQueue: SorterReviewQueue | null = null;
+    const currentHealthKey = () => { try { return normalizeSorterUrl(urlInput.value) + "\n" + tokenInput.value.trim(); } catch (_) { return ""; } };
+    const gated = () => !!healthKey && healthKey === currentHealthKey();
+    const setSettings = (message: string, bad = false) => { settingsStatus.textContent = message; settingsStatus.className = bad ? "hint bad" : "hint"; };
+    const updateRun = () => {
+        runButton.disabled = busy || !gated() || !backupInput.files?.length;
+        classifyButton.disabled = busy || !gated() || !health?.classifyImage || !classifyInput.files?.length;
+        reviewLoadButton.disabled = busy || !gated() || !(sortedBlob || backupInput.files?.length);
+        reviewCommitButton.disabled = busy || !gated() || !reviewQueue || !reviewQueue.items.length;
+    };
+    const requireUrl = (): string => {
+        const url = normalizeSorterUrl(urlInput.value);
+        if (!url) throw new Error("Save a Sorter URL in Settings first.");
+        return url;
+    };
+    try {
+        chrome.storage.local.get({ [SORTER_URL_STORAGE]: "", [SORTER_TOKEN_STORAGE]: "", [SORTER_TOKEN_URL_STORAGE]: "" }, (data: any) => {
+            try {
+                savedUrl = normalizeSorterUrl(data?.[SORTER_URL_STORAGE]);
+                const binding = normalizeSorterUrl(data?.[SORTER_TOKEN_URL_STORAGE]);
+                urlInput.value = savedUrl;
+                tokenInput.value = data?.[SORTER_TOKEN_STORAGE] && binding === savedUrl ? String(data[SORTER_TOKEN_STORAGE]) : "";
+                setSettings(savedUrl ? "Sorter URL and settings loaded locally." : "No Sorter URL saved.");
+            } catch (error) { setSettings(error instanceof Error ? error.message : "Saved Sorter settings are invalid.", true); }
+        });
+    } catch (_) { /* session entry remains available */ }
+    urlInput.addEventListener("input", () => {
+        healthKey = ""; health = null;
+        try { if (normalizeSorterUrl(urlInput.value) !== savedUrl) tokenInput.value = ""; } catch (_) { tokenInput.value = ""; }
+        setSettings(urlInput.value.trim() === savedUrl ? "Saved Sorter settings. Test the connection before running." : "Unsaved Sorter settings."); updateRun();
+    });
+    tokenInput.addEventListener("input", () => { healthKey = ""; health = null; updateRun(); setSettings("Token changed. Test the connection before running."); });
+    $("sorterSave").addEventListener("click", () => {
+        try {
+            const url = normalizeSorterUrl(urlInput.value);
+            const token = tokenInput.value.trim();
+            if (token.length > 2048 || /[^\x20-\x7e]/.test(token)) throw new Error("Sorter token must be printable ASCII (up to 2048 characters).");
+            chrome.storage.local.set({ [SORTER_URL_STORAGE]: url, [SORTER_TOKEN_STORAGE]: token, [SORTER_TOKEN_URL_STORAGE]: token ? url : "" }, () => {
+                if (chrome.runtime?.lastError) { setSettings("Could not save Sorter settings.", true); return; }
+                savedUrl = url; healthKey = ""; health = null; updateRun(); setSettings(url ? "Sorter URL and token saved locally. Test the connection before running." : "Sorter settings cleared.");
+            });
+        } catch (error) { setSettings(error instanceof Error ? error.message : "Invalid Sorter settings.", true); }
+    });
+    $("sorterClear").addEventListener("click", () => {
+        urlInput.value = ""; tokenInput.value = "";
+        healthKey = ""; health = null; updateRun();
+        chrome.storage.local.set({ [SORTER_URL_STORAGE]: "", [SORTER_TOKEN_STORAGE]: "", [SORTER_TOKEN_URL_STORAGE]: "" }, () => { savedUrl = ""; setSettings("Sorter settings cleared."); });
+    });
+    $("sorterTest").addEventListener("click", () => {
+        try {
+            const url = normalizeSorterUrl(urlInput.value); const token = tokenInput.value.trim();
+            healthKey = ""; health = null; updateRun(); setSettings("Checking Sorter slot…");
+            void probeSorter(url, token, window.fetch.bind(window)).then((result) => {
+                if (currentHealthKey() !== url + "\n" + token) return;
+                healthKey = url + "\n" + token; health = result;
+                setSettings("Connected to LibrarySorter v" + result.version + (result.model ? " (" + result.model + (result.vision ? ", vision" : ", no vision") + ")" : "") + ". " + (result.classifyImage ? "Classify available." : "Rules/offline sorting only — no model endpoint configured on the slot."));
+                updateRun();
+            }).catch((error) => {
+                if (currentHealthKey() !== url + "\n" + token) return;
+                healthKey = ""; health = null; updateRun(); setSettings(error instanceof Error ? error.message : "Sorter connection failed.", true);
+            });
+        } catch (error) { setSettings(error instanceof Error ? error.message : "Enter a valid Sorter URL.", true); }
+    });
+    backupInput.addEventListener("change", updateRun);
+    classifyInput.addEventListener("change", updateRun);
+    runButton.addEventListener("click", () => {
+        if (busy) return;
+        if (!gated()) { runStatus.textContent = "Test the Sorter connection successfully before submitting files."; updateRun(); return; }
+        const backup = backupInput.files?.[0];
+        if (!backup) return;
+        let url = "";
+        try { url = requireUrl(); } catch (error) { runStatus.textContent = error instanceof Error ? error.message : "Sorter URL is invalid."; return; }
+        const dryRun = ($("sorterDryRun") as HTMLInputElement).checked;
+        busy = true; updateRun(); runStatus.textContent = dryRun ? "Asking the Sorter slot for a dry-run plan…" : "Uploading the backup to the Sorter slot…";
+        void sortMihonBackup(url, backup, {
+            mode: ($("sorterMode") as HTMLSelectElement).value,
+            dryRun,
+            allEntries: ($("sorterAllEntries") as HTMLInputElement).checked,
+        }, tokenInput.value.trim(), window.fetch.bind(window)).then((result) => {
+            reviewQueue = null; reviewHost.textContent = "";
+            if (result.kind === "plan") {
+                sortedBlob = null; sortedJob = "";
+                const s = result.summary;
+                const lines = [
+                    "Entries: " + s.entries + " · Needs review: " + s.review,
+                    "Buckets: " + (Object.entries(s.buckets).map(([name, count]) => name + " " + count).join(", ") || "(none)"),
+                ];
+                for (const q of s.questions.slice(0, 50)) lines.push("- " + q.title + " → " + q.bucket + "? " + q.question);
+                if (s.questions.length > 50) lines.push("… +" + (s.questions.length - 50) + " more (run without dry-run to download the sorted backup).");
+                resultPre.textContent = lines.join("\n");
+                runStatus.textContent = "Dry run finished. Nothing was downloaded; load the review queue from the backup file if needed.";
+            } else {
+                sortedBlob = result.blob; sortedJob = result.jobHeader || "";
+                const stem = backup.name.replace(/\.(tachibk|proto\.gz|proto)$/i, "") || "backup";
+                downloadBlob(result.blob, stem + ".sorted.tachibk");
+                runStatus.textContent = "Sort finished. Restore the downloaded sorted backup in Mihon (Settings → Backup → Restore)." +
+                    (result.reviewHeader ? " " + result.reviewHeader + " entr(y/ies) need review — load the review queue below." : "") +
+                    (result.bucketsHeader ? " Buckets: " + result.bucketsHeader + "." : "");
+            }
+        }).catch((error) => { runStatus.textContent = error instanceof Error ? error.message : "Sort failed."; })
+            .then(() => { busy = false; updateRun(); });
+    });
+    classifyButton.addEventListener("click", () => {
+        if (busy) return;
+        if (!gated() || !health?.classifyImage) { runStatus.textContent = "Test the Sorter connection first — classify needs a model endpoint configured on the slot."; updateRun(); return; }
+        const image = classifyInput.files?.[0];
+        if (!image) return;
+        let url = "";
+        try { url = requireUrl(); } catch (error) { runStatus.textContent = error instanceof Error ? error.message : "Sorter URL is invalid."; return; }
+        busy = true; updateRun(); runStatus.textContent = "Asking the Sorter slot where this picture belongs…";
+        void classifyImage(url, image, {}, tokenInput.value.trim(), window.fetch.bind(window)).then((result) => {
+            resultPre.textContent = result.bucket + " (" + Math.round(result.confidence * 100) + "%, " + (result.source || "model") + ")" +
+                (result.why ? "\n" + result.why : "") + (result.needsReview && result.question ? "\n" + result.question : "");
+            runStatus.textContent = "Classification is a suggestion only — nothing was moved.";
+        }).catch((error) => { runStatus.textContent = error instanceof Error ? error.message : "Classify failed."; })
+            .then(() => { busy = false; updateRun(); });
+    });
+    reviewLoadButton.addEventListener("click", () => {
+        if (busy) return;
+        if (!gated()) { reviewStatus.textContent = "Test the Sorter connection successfully first."; updateRun(); return; }
+        const source: Blob | File | undefined = sortedBlob || backupInput.files?.[0] || undefined;
+        if (!source) return;
+        let url = "";
+        try { url = requireUrl(); } catch (error) { reviewStatus.textContent = error instanceof Error ? error.message : "Sorter URL is invalid."; return; }
+        busy = true; updateRun(); reviewStatus.textContent = "Loading the review queue…";
+        void fetchReviewQueue(url, source, sortedJob ? { job: sortedJob } : {}, tokenInput.value.trim(), window.fetch.bind(window)).then((queue) => {
+            reviewQueue = queue;
+            reviewHost.textContent = "";
+            if (!queue.items.length) {
+                reviewStatus.textContent = "Nothing is waiting for review in this backup.";
+            } else {
+                for (const item of queue.items) {
+                    const row = document.createElement("div");
+                    const label = document.createElement("label");
+                    label.textContent = item.title + " → " + item.bucket + "? " + item.question + " ";
+                    const select = document.createElement("select");
+                    select.dataset.key = item.key;
+                    const addOption = (value: string, text: string) => {
+                        const option = document.createElement("option");
+                        option.value = value; option.textContent = text; select.appendChild(option);
+                    };
+                    addOption("keep", "Keep in " + item.bucket);
+                    addOption("next", "Next bucket (runner-up)");
+                    for (const candidate of item.candidates) addOption("bucket:" + candidate.bucket, candidate.bucket + " (" + Math.round(candidate.p * 100) + "%)");
+                    label.appendChild(select);
+                    row.appendChild(label);
+                    reviewHost.appendChild(row);
+                }
+                reviewStatus.textContent = queue.pending + " pending entr(y/ies). Choose a destination per row, then Commit review.";
+            }
+        }).catch((error) => { reviewStatus.textContent = error instanceof Error ? error.message : "Loading the review queue failed."; })
+            .then(() => { busy = false; updateRun(); });
+    });
+    reviewCommitButton.addEventListener("click", () => {
+        if (busy) return;
+        if (!gated() || !reviewQueue) { reviewStatus.textContent = "Load the review queue first."; updateRun(); return; }
+        const source: Blob | File | undefined = sortedBlob || backupInput.files?.[0] || undefined;
+        if (!source) return;
+        let url = "";
+        try { url = requireUrl(); } catch (error) { reviewStatus.textContent = error instanceof Error ? error.message : "Sorter URL is invalid."; return; }
+        const answers: SorterReviewAnswer[] = [];
+        for (const select of Array.from(reviewHost.querySelectorAll<HTMLSelectElement>("select"))) {
+            const key = select.dataset.key || "";
+            if (!key) continue;
+            if (select.value === "keep") answers.push({ key, answer: true });
+            else if (select.value === "next") answers.push({ key, answer: false });
+            else if (select.value.startsWith("bucket:")) answers.push({ key, bucket: select.value.slice("bucket:".length) });
+        }
+        busy = true; updateRun(); reviewStatus.textContent = "Committing review answers…";
+        void submitReviewAnswers(url, source, answers, {}, tokenInput.value.trim(), window.fetch.bind(window)).then((result) => {
+            downloadBlob(result.blob, "reviewed.tachibk");
+            reviewQueue = null; reviewHost.textContent = "";
+            reviewStatus.textContent = "Review committed. Restore the downloaded reviewed backup in Mihon; the file you uploaded was not modified.";
+        }).catch((error) => { reviewStatus.textContent = error instanceof Error ? error.message : "Committing the review failed."; })
+            .then(() => { busy = false; updateRun(); });
+    });
+    updateRun();
+}
+
 function wireSettings(): void {
     wireRedraw();
+    wireUpscale();
+    wireSorter();
     wireWebUiSettings("translator");
     wireWebUiSettings("librarian");
     // Data root (§7.1): choose / re-grant / back to browser storage.

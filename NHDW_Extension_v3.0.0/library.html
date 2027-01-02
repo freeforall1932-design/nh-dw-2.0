@@ -216,6 +216,47 @@
       <label for="redrawMaskFile">Approved mask (white/alpha = editable) <input id="redrawMaskFile" type="file" accept="image/png,image/*"></label>
       <div class="buttons"><button id="redrawRun" type="button" disabled>Redraw selected image</button></div>
       <p id="redrawRunStatus" class="hint" role="status" aria-live="polite">Choose an image and a mask. Nothing is uploaded until you click Redraw.</p>
+      <h2 id="upscaleHeading">Manga Upscale</h2>
+      <p class="hint">Connect to the standalone manga-picture-upscale slot (default port <code>5012</code> on loopback). Upload happens only when you explicitly click Upscale; the slot never receives command text — any learned backend and model weights are operator-configured on the slot itself. With no learned model configured the slot only does a lanczos resize, and the result is labelled as such. The returned image downloads as a new file and never replaces the source. For tall manhwa strips set a strip height (and overlap) so the slot slices and stitches instead of running out of memory.</p>
+      <label for="upscaleUrl">Upscale slot URL <input id="upscaleUrl" type="url" placeholder="http&#58;//127.0.0.1:5012" autocomplete="off" spellcheck="false"></label>
+      <label for="upscaleToken">Upscale token (optional) <input id="upscaleToken" type="password" placeholder="Only if the slot was started with --token" autocomplete="off" spellcheck="false"></label>
+      <div class="buttons">
+        <button id="upscaleSave" type="button">Save settings</button>
+        <button id="upscaleTest" type="button" class="secondary">Test connection</button>
+        <button id="upscaleClear" type="button" class="secondary">Clear</button>
+      </div>
+      <p id="upscaleSettingsStatus" class="hint" role="status" aria-live="polite">No Upscale URL saved.</p>
+      <label for="upscaleImageFile">Image to upscale <input id="upscaleImageFile" type="file" accept="image/png,image/jpeg,image/webp,image/bmp"></label>
+      <label>Content type <select id="upscaleContentType"><option value="auto">Auto</option><option value="manga">Manga</option><option value="manhwa">Manhwa</option></select></label>
+      <label>Scale <select id="upscaleScale"><option value="1">1x</option><option value="2" selected>2x</option><option value="3">3x</option><option value="4">4x</option></select></label>
+      <label>Output format <select id="upscaleFormat"><option value="png" selected>PNG</option><option value="webp">WebP</option><option value="jpg">JPEG</option></select></label>
+      <label for="upscaleModel">Learned model filename (optional) <input id="upscaleModel" type="text" placeholder="none — lanczos resize only" autocomplete="off" spellcheck="false"></label>
+      <label for="upscaleStripHeight">Strip height, rows (optional, tall strips) <input id="upscaleStripHeight" type="number" min="1" step="1" placeholder="e.g. 2048" autocomplete="off"></label>
+      <label for="upscaleOverlap">Strip overlap, rows <input id="upscaleOverlap" type="number" min="0" step="1" placeholder="0" autocomplete="off"></label>
+      <div class="buttons"><button id="upscaleRun" type="button" disabled>Upscale selected image</button></div>
+      <p id="upscaleRunStatus" class="hint" role="status" aria-live="polite">Choose an image. Nothing is uploaded until you click Upscale.</p>
+      <h2 id="sorterHeading">Library Sorter</h2>
+      <p class="hint">Connect to the standalone Library Sorter slot (default port <code>5013</code> on loopback) — the Librarian-side companion that sorts a Mihon backup into categories and classifies single pictures. It never upscales (that is the 5012 slot above) and never sorts a local folder over HTTP. Upload happens only when you explicitly click Sort, Classify, Load review queue, or Commit review. The returned backup downloads as a new file for you to restore in Mihon (Settings → Backup → Restore); your uploaded backup is never modified server-side.</p>
+      <label for="sorterUrl">Sorter slot URL <input id="sorterUrl" type="url" placeholder="http&#58;//127.0.0.1:5013" autocomplete="off" spellcheck="false"></label>
+      <label for="sorterToken">Sorter token (optional) <input id="sorterToken" type="password" placeholder="Only if the slot was started with --token" autocomplete="off" spellcheck="false"></label>
+      <div class="buttons">
+        <button id="sorterSave" type="button">Save settings</button>
+        <button id="sorterTest" type="button" class="secondary">Test connection</button>
+        <button id="sorterClear" type="button" class="secondary">Clear</button>
+      </div>
+      <p id="sorterSettingsStatus" class="hint" role="status" aria-live="polite">No Sorter URL saved.</p>
+      <label for="sorterBackupFile">Mihon backup (.tachibk / .proto / .proto.gz) <input id="sorterBackupFile" type="file" accept=".tachibk,.proto,.proto.gz,application/octet-stream"></label>
+      <label>Mode <select id="sorterMode"><option value="offline">Offline (rules only, no model)</option><option value="metadata">Metadata</option><option value="auto" selected>Auto</option><option value="thumbnail">Thumbnail</option></select></label>
+      <label class="check"><input id="sorterDryRun" type="checkbox"> Dry run — show the plan and review questions, download nothing</label>
+      <label class="check"><input id="sorterAllEntries" type="checkbox"> Also sort catalogued entries that are not in the library</label>
+      <div class="buttons"><button id="sorterRun" type="button" disabled>Sort backup</button></div>
+      <p id="sorterRunStatus" class="hint" role="status" aria-live="polite">Choose a backup. Nothing is uploaded until you click Sort backup.</p>
+      <div id="sorterReviewHost"></div>
+      <div class="buttons"><button id="sorterReviewLoad" type="button" class="secondary" disabled>Load review queue</button><button id="sorterReviewCommit" type="button" disabled>Commit review</button></div>
+      <p id="sorterReviewStatus" class="hint" role="status" aria-live="polite">After a non-dry-run sort, load the review queue to answer its yes/no questions.</p>
+      <label for="sorterClassifyFile">Picture to classify <input id="sorterClassifyFile" type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/gif"></label>
+      <div class="buttons"><button id="sorterClassifyRun" type="button" class="secondary" disabled>Where does this belong?</button></div>
+      <pre id="sorterResult" class="hint" aria-live="polite"></pre>
       <h2>Watches</h2>
       <p class="hint">A watch is a saved tag combination (e.g. vanilla + english) with a one-click refresh: it walks each tag's newest listings on the source's documented API — sequentially, one page at a time, politely rate-limited — and stops at the first title the index already knows, merging only genuinely new titles. New titles carry a NEW badge in Browse until you clear them. Refreshes never run in parallel, and a rate limit stops the refresh with words instead of retrying.</p>
       <label>Source <select id="watchSource"></select></label>

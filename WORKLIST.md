@@ -13,7 +13,14 @@ everything lives now. Older handoffs/backlogs are preserved under
   checks in the downloader, TypeScript 5.9 with stricter flags,
   Redraw request timeouts, `tools/` guardrails and atomic writes,
   live CI workflow applied, captures/zips untracked.
-- Test suites: Chrome 1107 passing / 4 pending; Firefox 921 / 4.
+- Upscale (5012) + Library Sorter (5013) slots wired in the Chrome tree
+  (branch `arena/e00d3b06-nh-dw-2-0`): `upscaleEndpoint.ts` +
+  `sorterEndpoint.ts` cloned from the Redraw template, Settings panels,
+  26 new endpoint tests; live-verified against the real
+  `manga-picture-upscale` slot server (single-image lanczos). Strip mode
+  fails on ffmpeg 9.0.2 in the koboldcpp slot itself (image2 muxer pattern)
+  — fix belongs there. Record: `docs/plans/UPSCALER_AND_SORTER_SLOTS_PLAN.md`.
+- Test suites: Chrome 1141 passing / 4 pending; Firefox 921 / 4.
   Smoke, offline e2e and Firefox lint green in both trees.
 - Shared-code groundwork: `shared/src/` is the source of truth for
   shared modules; Chrome consumes the first tranche (see the
