@@ -107,8 +107,8 @@ first) · **later** (large, sequenced) · **operator** (verification, not code).
    parses per file, filename range = chunk start), a few pages per file —
    no footer index needed. Remaining P1 item: koboldcpp-side discovery of
    the chunk covering a wanted page (preset `find_pack` ranges like `1-5`
-   don't cover arbitrary slider ranges) + validation against real chunks; §8.3 = notebook `CustomCtxSize` 16384 (index/find,
-   ~10 GB) vs 32768 (Task/`--jinja` loops, ~12.5 GB) — backend-only, the
+   don't cover arbitrary slider ranges) + validation against real chunks; §8.3 decided 2027-01-02: notebook `CustomCtxSize` default `24576` (24k),
+   fallback `16384` on VRAM-tight presets — backend-only, the
    extension's §6.1 budgets are context-independent.
 
 ## Later — large, sequenced in existing plans
@@ -119,12 +119,12 @@ first) · **later** (large, sequenced) · **operator** (verification, not code).
    ≤4 images/call, `stream:true` SSE, ≤2,500-token Task blackboard,
    embeddings via `/v1/embeddings` + `<site>.vecs.jsonl`, HSV chroma
    pre-check, dual tool protocol (`jinja` native tools vs structured-action
-   JSON). Amendments owed in `LIBRARIAN_AND_MULTIROOT_PLAN.md`: **R1** core
+   JSON). Amendments landed 2027-01-02 in `LIBRARIAN_AND_MULTIROOT_PLAN.md` (§§1.1/1.2/1.4/5.2): **R1** core
    CORS is `--cors-origin` allowlist (not reflect-any-origin — §1.2 is stale),
    **R2** canonical sidecar is `visual-tags/<site>.jsonl` (not `captions/`),
-   **R4** paste parser must match the notebook's actual `KCPP_ENDPOINT_JSON`
+   **R4** (still owed) paste parser must match the notebook's actual `KCPP_ENDPOINT_JSON`
    print (incl. masked `api_key`), **R5** model menu/default pointer to
-   koboldcpp `NHDW_HANDOFF.md` §1 (Gemma text is superseded). Public-tunnel
+   koboldcpp `NHDW_HANDOFF.md` §1 (Gemma text is superseded). R1/R2/R5 closed 2027-01-02; R4 remains open. Public-tunnel
    Chat additionally waits on K2 core `--cors-origin` (landed) + the slot
    Phase D default flips.
 10. **Phase 7 remainder / Phase 8 / 11 / 12b** (existing nh-dw plan §6–7):
@@ -171,7 +171,7 @@ first) · **later** (large, sequenced) · **operator** (verification, not code).
 ## Suggested order
 
 Owner sequence confirmed 2027-01-02: N1 + doctor/start → sorter UI pass
-(items 3–6, landed) → R1/R2/R5 plan amendments (docs-only) → Phase 8
-`.pack` writer (decide R3 + §8.3 there) → Phases 9→10 per the Librarian
+(items 3–6, landed) → R1/R2/R5 plan amendments (docs-only, landed 2027-01-02) → Phase 8
+`.pack` writer (R3 chunk freeze landed; §8.3 decided: 24k default) → Phases 9→10 per the Librarian
 plan → operator checklist (11–12) whenever a Colab/browser session is
 available. Everything stays sequenced on the worklist; nothing is dropped.

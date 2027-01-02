@@ -107,10 +107,12 @@ remains declined/out-of-scope):
 - **Tests:** +22 (taxonomy 7, sorter 10, upscale 5). Chrome suite
   **1165 passing / 4 pending**; webpack + smoke green. No `innerHTML` in
   new UI code; every new call is health-gated and click-initiated.
-- **Sequencing recorded:** R1/R2/R5 amendments → Phase 8 `.pack` writer →
-  Phases 9–10 → operator runs. The R3 `.pack` header freeze and the §8.3
-  context default were explained to the owner and are deferred to Phase 8
-  (neither blocks the sorter pass or cover-only Task mode).
+- **Sequencing recorded:** R1/R2/R5 amendments (landed 2027-01-02, docs-only
+  in the Librarian plan) → Phase 8 `.pack` writer → Phases 9–10 → operator
+  runs. R3 freeze landed as chunked legacy headers (owner decision); §8.3
+  decided 2027-01-02 — `CustomCtxSize` 24576 (24k) default, 16384 fallback
+  (verified settable: notebook dropdown lists 24576; `--contextsize` takes
+  any int in [256, 524288]). Neither blocks cover-only Task mode.
 - **`.pack` semantics (owner, same day):** optional feature; two sliders —
   start page and pages-to-save, 1–1000 each — resolved against the title's
   real length (short title asked for 1000 saves its whole length and counts

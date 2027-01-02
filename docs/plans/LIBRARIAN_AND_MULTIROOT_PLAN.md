@@ -19,22 +19,22 @@ Before planning the next phases, two regressions in `NHDW_Extension_v3.0.0/src/l
 Inspection of `colab.ipynb`, `koboldcpp.py`, and `library-app/{README,MODEL,HANDOFF,WORKLIST,WORKLOG}.md` + `library-app/librarian.py` in `freeforall1932-design/koboldcpp` (`concedo @ 91c5c0e8`) confirms:
 - **Upstream sync verified clean (`91c5c0e8`):** The manual merge of `LostRuins:concedo` (`0704171`) into `concedo` preserved all four custom `colab.ipynb` hooks (`Library Vision 8B (Library)` ×2, `KCPP_ENDPOINT_JSON`, 6 notebook cells).
 - **Two ready-to-run multimodal presets in `colab.ipynb`:**
-  - **Default selection:** `"Gemma4 E4B Uncensored (General)"` (`HauhauCS/Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q5_K_M.gguf` + `mmproj-BF16.gguf` at `40960` ctx).
-  - **Dedicated Library Vision preset:** `"Library Vision 8B (Library)"` (`prithivMLmods/Qwen3-VL-8B-Instruct-abliterated-v2.Q6_K.gguf` + `mmproj-Q8_0.gguf` at `32768` ctx — documented in `library-app/MODEL.md` as strong on anime/doujinshi outfits, hair colors, and scene comprehension).
-- **Tunnel + CORS + Capability Introspection:** Cell 3 wraps `./koboldcpp_linux ... --remotetunnel`, captures `https://*.trycloudflare.com` (or `https://*.loca.lt`), prints `KCPP_ENDPOINT_JSON: {...}`, and writes `/content/koboldcpp_endpoint.json`. `koboldcpp.py` natively emits `Access-Control-Allow-Origin: <Origin>` and exposes `GET /api/extra/version` (`llm`, `vision`, `embeddings`, `jinja`, `protected`, `mcp`).
+  - **Default selection:** whichever preset `library-app/NHDW_HANDOFF.md` §1 names as default (R5 — single source of truth for preset names, models, and context sizes; the Gemma preset text previously here is superseded).
+  - **Dedicated Library Vision preset:** `"Library Vision 8B (Library)"` (Qwen3-VL-8B + `mmproj` — pinned weights/context per `NHDW_HANDOFF.md` §1 and `library-app/MODEL.md` (R5); documented there as strong on anime/doujinshi outfits, hair colors, and scene comprehension).
+- **Tunnel + CORS + Capability Introspection:** Cell 3 wraps `./koboldcpp_linux ... --remotetunnel`, captures `https://*.trycloudflare.com` (or `https://*.loca.lt`), prints `KCPP_ENDPOINT_JSON: {...}`, and writes `/content/koboldcpp_endpoint.json`. The fork's `koboldcpp.py` (PR #7) allows same-origin or an explicit `--cors-origin` allowlist only (R1) — it never reflects arbitrary origins, so the Colab launch carries `--cors-origin chrome-extension://<id>` and exposes `GET /api/extra/version` (`llm`, `vision`, `embeddings`, `jinja`, `protected`, `mcp`).
 - **Companion CLI (`library-app/librarian.py`):** Zero-pip-install Python 3.9+ stdlib script supporting `index`, `find`, `tags`, `describe`, and `chat` against the tunnel's `/v1/chat/completions`.
 - **Cross-Repo Ownership Boundary & Companion `.full.jsonl` / `.vecs.jsonl` Contract (Issue #61 / `koboldcpp` PR #3):** `nh-dw-2.0` owns the MV3 Chrome extension (`NHDW_Extension_v3.0.0/`), `library.html` UI, compact `INDEX_SCHEMA = 1` `<root>/library/<site>.jsonl` catalog, and **additive `<root>/library/<site>.full.jsonl` full-metadata export** (`src/library/fullCatalogExport.ts`, `Settings -> Export librarian .full.jsonl`, and `tools/indexer/export-full.js`). `freeforall1932-design/koboldcpp` (`arena/8ce23fba-koboldcpp`, PR #3, `library-app/NHDW_HANDOFF.md` / Issue #61) owns the Colab VLM/Embeddings backend + headless `library-app/librarian.py` companion (`<= 448px` JPEG q85 context budget, `<= 5` images/index call, `<= 4` images/find call, text-only rerank windows `<= 200` titles+tags/call, `snowflake-arctic-embed-s-Q4_0.gguf` co-loaded embeddings, `<root>/library/<site>.vecs.jsonl` text-vector cache for `find --recall`, and `<root>/library/visual-tags/<site>.jsonl` sidecars keyed by `"<site>:<id>"`). In `<root>/library/`, `libraryStore.ts` (`isCatalogIndexFileName`) parses `<site>.jsonl` while skipping `<site>.full.jsonl`, `<site>.vecs.jsonl`, and `*.tmp` (cleaning up companion `.full.jsonl` / `.vecs.jsonl` / `*.tmp` when `deleteIndexFile(site)` removes a site).
 - **Delivered Backend Model Menu & KV/Context Budget (Issue #61):**
-  - **Primary (`index`/`find`):** `Library Vision 8B (Library)` (`Qwen3-VL-8B-Instruct-abliterated-v2 Q6_K + mmproj-Q8_0`, ~10 GB @ `16384` ctx recommended for pure `index`/`find`, ~12.5 GB @ `32768` ctx for delegated `Task` / `--jinja` tool loops; Q5_K_M optional if ~1 GB extra VRAM headroom is needed).
-  - **Default (`colab.ipynb` first dropdown):** `Gemma4 E4B Uncensored (General)` (`Gemma-4-E4B Q5_K_M + mmproj-BF16`, `40960` ctx); **Budget VLM:** `Qwen3.5-4B-Uncensored-Aggressive` (~4 GB + KV); **Always co-loaded:** `CoLoadEmbeddings=True` (`snowflake-arctic-embed-s-Q4_0.gguf`, ~33 MB).
+  - **Primary (`index`/`find`):** `Library Vision 8B (Library)` (pinned weights/context per `NHDW_HANDOFF.md` §1 — R5, this plan does not restate menu values; Q5_K_M optional if ~1 GB extra VRAM headroom is needed).
+  - **Default (`colab.ipynb` first dropdown):** per `NHDW_HANDOFF.md` §1 (R5 — supersedes the Gemma4 E4B default text previously here; Budget VLM and co-loaded embeddings likewise per that section).
   - **`library.html` Parity Checklist (Issue #61 §3):** resize every outbound image to `<= 448 px` JPEG (`OffscreenCanvas` / thumb derivatives only, never raw scan pages); `<= 4` images per scoring call; cap chat-panel history to `system + ~10 turns`; library size `N` never enters a single context window; keep `stream: true` SSE; mirror `librarian.pack_slice`'s dual `.pack` header support (`pages[{off,len}]` or parallel `offsets[]`/`sizes[]`) if reading `.pack` files directly.
 
 ### 1.2 Zero-Permission Browser Connection (Preserving `test/manifest.test.js`)
 - `test/manifest.test.js` enforces that `host_permissions` stay scoped to supported gallery hosts and `optional_host_permissions` stay scoped to `https://*.nhentai.net/*`.
-- Because KoboldCpp answers `OPTIONS` preflights with `Access-Control-Allow-Origin: chrome-extension://<id>`, **`library.html` can `fetch()` directly to `https://<slug>.trycloudflare.com` (and `http://localhost:5001`) using standard CORS with zero changes to `manifest.json`**.
+- Because the fork's KoboldCpp launch is given `--cors-origin chrome-extension://<id>` (same-origin or explicit allowlist only — it never reflects arbitrary origins; R1, 2027-01-02), **`library.html` can `fetch()` directly to `https://<slug>.trycloudflare.com` (and `http://localhost:5001`) using standard CORS with zero changes to `manifest.json`**.
 - **Connection UX in `Settings` & `Chat` header:**
   - Single paste input accepting **either** the bare `https://*.trycloudflare.com` URL **or** the full `KCPP_ENDPOINT_JSON: {...}` line copied from Colab output (auto-extracting `url`, `api_key` if protected, and model label).
-  - `"Test connection"` probes `GET /api/extra/version` + `GET /api/extra/true_max_context_length` and displays live capability pills: `Connected · Gemma4-E4B · Vision ✓ · Embeddings ✓ · 40k ctx` (or `Offline — local catalog search still works`).
+  - `"Test connection"` probes `GET /api/extra/version` + `GET /api/extra/true_max_context_length` and displays live capability pills: `Connected · <probed model> · Vision ✓ · Embeddings ✓ · <probed ctx>` (or `Offline — local catalog search still works`).
   - If the user ever falls back to LocalTunnel (`*.loca.lt`), client requests include `bypass-tunnel-reminder: true` so LocalTunnel does not return its HTML interstitial instead of JSON.
 
 ### 1.3 KoboldCpp Backend Items Delivered in `koboldcpp` PR #3 (`arena/8ce23fba-koboldcpp`, Issue #61)
@@ -47,7 +47,8 @@ Inspection of `colab.ipynb`, `koboldcpp.py`, and `library-app/{README,MODEL,HAND
 
 ### 1.4 Model Baseline & True Multimodal Vision (Explicitly Vision, NOT OCR)
 - **Colab Default Model + Model-Agnostic Switching:**
-  - Colab uses its default preset **`"Gemma4 E4B Uncensored (General)"`** (`gemma-4-E4B-it-UD-Q4_K_XL.gguf` + `mmproj-BF16.gguf` at `40960` ctx) out of the box, while allowing the user to switch to any other vision-capable or text model (`Qwen3 VL 8B (Vision)`, larger 12B–24B models, etc.).
+  - Colab uses the default preset named in `library-app/NHDW_HANDOFF.md` §1 (R5 — single source of truth; supersedes the Gemma4 E4B default text previously here) out of the box, while allowing the user to switch to any other vision-capable or text model (`Qwen3 VL 8B (Vision)`, larger 12B–24B models, etc.).
+  - **Context-size default (owner decision 2027-01-02; handoff §8.3):** `CustomCtxSize=24576` (24k) for the Library Vision preset — verified settable (the notebook dropdown already lists `24576` with allow-input, `koboldcpp.py --contextsize` accepts any integer in `[256, 524288]`, and `24576` is in the GUI context list; only `--agent` launch safeguards force ≥32768, which is not the Librarian launch path). Fallback: `16384` on VRAM-tight presets (owner rule: 24k if possible, else 16k). Backend-only choice — the extension's image/context budgets are context-independent; the notebook param itself lives koboldcpp-side, and this records the decision for whoever sets it.
   - `library.html` never hardcodes a model name: it queries `GET /api/extra/version` on connect, inspects `vision: true | false`, and enables multimodal visual scanning whenever any vision projector (`--mmproj`) is active.
 - **Why True Vision (VLM) Is Required Instead of OCR:**
   - OCR only extracts printed text and fails completely on visual memories of art, colors, outfits, hair, poses, or page coloring.
@@ -186,20 +187,20 @@ A naive `AND` filter drops the book the moment **one** guessed tag is absent, wh
       • Scores via IDF-weighted soft-OR (missing a guessed tag NEVER eliminates a row!)
 Top 250 Candidates
    │
-   ▼  Stage 3: Semantic Embedding + Cached Visual-Caption Boost (<10 ms local / 1 HTTP call)
+   ▼  Stage 3: Semantic Embedding + Cached Visual-Tag Boost (<10 ms local / 1 HTTP call)
       • Optional cosine similarity via KoboldCpp POST /v1/embeddings (snowflake-arctic-embed-s,
         Float16 vectors = 768 B/row = 7.5 MB per 10k titles on disk)
-      • Searches previously cached VLM image captions (<root>/library/captions/<site>.jsonl)
+      • Searches previously cached VLM visual-tag descriptions (<root>/library/visual-tags/<site>.jsonl)
 Top 24–40 Visual Candidates (prioritizing rows with cached thumbs / sample packs 1–5)
    │
-   ▼  Stage 4: VLM Visual Verification Loop (KoboldCpp Gemma4-E4B / Qwen3-VL + mmproj)
+   ▼  Stage 4: VLM Visual Verification Loop (KoboldCpp VLM preset per `NHDW_HANDOFF.md` §1, + mmproj)
       • Phase 4a (Cover Grid / Batch Pass): Resizes 4 candidate covers at a time to ≤448px JPEG
         via OffscreenCanvas (~30 KB each) and asks VLM: "Score 0–10 how well each cover matches:
         'girl holding umbrella in rain'".
       • Phase 4b (Early Sample Pages 1–5 / 6–10 Deep Check): For top cover hits (or covers that
         are ambiguous text-only title pages!), extracts cached sample pages 1–5 from .pack and
         checks opening scene ("train platform opening").
-      • Writes 1-line factual visual description into captions/<site>.jsonl so the library
+      • Writes 1-line factual visual description into visual-tags/<site>.jsonl (canonical sidecar name, R2) so the library
         permanently "learns" every cover/sample it inspects!
    │
    ▼
@@ -229,7 +230,7 @@ Top 3–5 Ranked Matches + "Why It Matched" Evidence Cards (or 1 targeted narrow
 | **Phase 7 — Multi-Volume Storage & Duplicate Reconciler** | Upgrade `dataRoot.ts` -> `volumeManager.ts` (`D:`, `E:`, OPFS), `.nhdw-volume.json`, `volume-ledger.json`, graceful offline skip when `E:` is unplugged, and reconnect duplicate diff + cleanup drawer. | `src/library/volumeManager.ts`, `volumeReconcile.ts`, `test/volume-reconcile.test.js`, `test/library-ui.test.js` |
 | **Phase 8 — Mihon-Style `Sources` Tab & Slice + Sample Pack Indexer** | Promote `Sources` to `#rail`; add Slice Builder (`title`, `tags`, `thumbnail`, optional `sample pack` with start/count sliders 1–1000 — range-resolution core landed in `samplePack.ts`), compact `.pack` sample storage, and first `multisrc` declarative source engine. | `src/library/sliceHarvest.ts`, `samplePack.ts`, `src/sources/multisrc/`, `test/sample-pack.test.js`, `test/slice-harvest.test.js` |
 | **Phase 9 — KoboldCpp Connector + Librarian `Chat` & Soft-Rank Engine** | Add `Chat` rail section, `koboldClient.ts` (CORS SSE streaming, `KCPP_ENDPOINT_JSON` paste parser, `/api/extra/version` capability badges, `/v1/embeddings` optional index), and `softRank.ts` (`MUST` + `SOFT` IDF scorer + negative `full color` inference). | `src/library/koboldClient.ts`, `softRank.ts`, `test/kobold-client.test.js`, `test/soft-rank.test.js` |
-| **Phase 10 — Delegated `"Task"` Loop & True VLM Visual Search (Not OCR)** | Add `Task` mode state machine (`librarianTask.ts`), HSV cover-color vs. interior-monochrome pre-filter, `OffscreenCanvas` cover/sample batching for Colab VLM (`Gemma4-E4B` default or swapped VLM), persistent `visual-tags/<site>.jsonl` sidecar, and live Task Scratchpad UI. | `src/library/librarianTask.ts`, `visualVerify.ts`, `test/librarian-task.test.js` |
+| **Phase 10 — Delegated `"Task"` Loop & True VLM Visual Search (Not OCR)** | Add `Task` mode state machine (`librarianTask.ts`), HSV cover-color vs. interior-monochrome pre-filter, `OffscreenCanvas` cover/sample batching for Colab VLM (default VLM preset per `NHDW_HANDOFF.md` §1, or swapped VLM), persistent `visual-tags/<site>.jsonl` sidecar, and live Task Scratchpad UI. | `src/library/librarianTask.ts`, `visualVerify.ts`, `test/librarian-task.test.js` |
 | **Phase 11 — C# Desktop `.exe` Host (`Nhdw.Desktop`)** | Build C# (.NET 8/9) + WebView2 desktop `.exe` mounting `library.html` directly with automatic GC, `AddHostObjectToScript` / JSON-RPC bridge, native `DriveInfo` `D:`/`E:` hotplug without folder-grant prompts, and GitHub Actions `windows-latest` single-file publish. | `desktop/Nhdw.Core/`, `desktop/Nhdw.Desktop/`, `ci/pending-workflows/` |
 | **Phase 12 — `Hitomi-Downloader` Research & Sidecar Bridge *(12a Shipped; 12b Joins Phase 11)*** | **Phase 12a (Completed):** Audited `freeforall1932-design/Hitomi-Downloader` (`main @ 15ddfe53`), chose **Architecture A** (C# `Nhdw.Desktop` + `test` build `hitomi_server.api` / `hitomi_cli` sidecar + `.hds` JSONL history hook), and shipped `src/library/hitomiBridge.ts` + `Settings -> Import Hitomi history` (`test/hitomi-bridge.test.js`). **Phase 12b:** Wire live loopback/process dispatch inside `Nhdw.Desktop`. | `src/library/hitomiBridge.ts`, `src/library/backupIO.ts`, `test/hitomi-bridge.test.js` |
 
