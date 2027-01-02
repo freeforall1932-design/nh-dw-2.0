@@ -6,6 +6,9 @@ const assert = require('assert');
 const {
     normalizeSorterUrl, probeSorter, classifyImage, sortMihonBackup,
     fetchReviewQueue, submitReviewAnswers, validateReviewAnswers, fetchSorterDoctor,
+    fetchSorterRules, fetchSorterModels, stageSorterReview, validateStagedEntries,
+    normalizeStagedEntries, groupStagedAnswers, fetchMediaQueue, stageMediaReview,
+    submitMediaReview, recheckMedia,
 } = require('../build/test/library/sorterEndpoint.js');
 
 function jsonResponse(body, status = 200) {
@@ -218,5 +221,191 @@ describe('sorterEndpoint', () => {
     it('sorter surfaces a 502 model failure with slot words', async () => {
         const fetchImpl = async () => jsonResponse({ error: 'model endpoint unreachable' }, 502);
         await assert.rejects(probeSorter('https://sorter.example', '', fetchImpl), /model endpoint unreachable/);
+    });
+
+    it('fetchSorterRules normalizes both specs and flattens terms', async () => {
+        const fetchImpl = async (url, init) => {
+            assert.strictEqual(url, 'https://sorter.example/api/rules');
+            assert.strictEqual(init.headers['X-Library-Sorter-Token'], 'secret');
+            return jsonResponse({
+                mihon: {
+                    kind: 'mihon', default_bucket: 'Unsorted', mode: 'auto',
+                    buckets: [
+                        { name: 'Doujin', description: 'd', priority: 5, any: { tag: ['vanilla'] }, all: [], none: ['gore'] },
+                        { name: 'Manga', tags: ['Full Color'] },
+                        { nope: true },
+                    ],
+                },
+                media: { buckets: [{ name: 'Objects', any: ['thing'] }], default_bucket: 'Other' },
+            });
+        };
+        const rules = await fetchSorterRules('https://sorter.example', 'secret', fetchImpl);
+        assert.strictEqual(rules.mihon.defaultBucket, 'Unsorted');
+        assert.strictEqual(rules.mihon.buckets.length, 2);
+        assert.deepStrictEqual(rules.mihon.buckets[0].anyTerms, ['tag:vanilla']);
+        assert.deepStrictEqual(rules.mihon.buckets[0].explicitTags, []);
+        assert.deepStrictEqual(rules.mihon.buckets[1].explicitTags, ['Full Color']);
+        assert.strictEqual(rules.media.defaultBucket, 'Other');
+    });
+
+    it('fetchSorterModels normalizes endpoint/model/vision', async () => {
+        const fetchImpl = async (url) => {
+            assert.strictEqual(url, 'https://sorter.example/api/models');
+            return jsonResponse({ endpoint: 'https://kobold.example', model: 'Qwen3-VL-8B', vision: true });
+        };
+        const out = await fetchSorterModels('https://sorter.example', '', fetchImpl);
+        assert.deepStrictEqual(out, { endpoint: 'https://kobold.example', model: 'Qwen3-VL-8B', vision: true });
+    });
+
+    it('validateStagedEntries accepts slot-page shapes and rejects junk strictly', () => {
+        const clean = validateStagedEntries([
+            { id: 'k1', label: 'One', kind: 'keep', bucket: 'Keep in current bucket', target: null, before: 'Doujin' },
+            { id: 'k2', kind: 'bucket', bucket: 'Manga', target: 'Manga' },
+            { path: '/pics/a.png', kind: 'next', bucket: 'Next bucket (runner-up)' },
+        ]);
+        assert.strictEqual(clean.length, 3);
+        assert.strictEqual(clean[2].id, '/pics/a.png');
+        assert.strictEqual(clean[2].target, null);
+        assert.throws(() => validateStagedEntries([{ kind: 'keep' }]), /needs an id/);
+        assert.throws(() => validateStagedEntries([{ id: 'x', kind: 'bogus' }]), /unknown kind/);
+        assert.throws(() => validateStagedEntries([{ id: 'x', kind: 'bucket' }]), /needs a target bucket/);
+        assert.throws(() => validateStagedEntries('nope'), /must be an array/);
+    });
+
+    it('normalizeStagedEntries drops garbled rows instead of throwing (server lists)', () => {
+        const out = normalizeStagedEntries([
+            { id: 'ok', kind: 'bucket', bucket: 'Manga' },
+            { nope: true },
+            null,
+            { id: 'k', kind: 'keep', bucket: 'Keep' },
+        ]);
+        assert.strictEqual(out.length, 2);
+        assert.strictEqual(out[0].target, 'Manga');
+        assert.deepStrictEqual(normalizeStagedEntries(undefined), []);
+    });
+
+    it('groupStagedAnswers batches by destination like the slot review page', () => {
+        const answers = groupStagedAnswers([
+            { id: 'a', label: 'A', kind: 'keep', bucket: 'Keep', target: null, before: 'Doujin' },
+            { id: 'b', label: 'B', kind: 'keep', bucket: 'Keep', target: null, before: 'Manga' },
+            { id: 'c', label: 'C', kind: 'next', bucket: 'Next', target: null, before: 'Doujin' },
+            { id: 'd', label: 'D', kind: 'bucket', bucket: 'Manhwa', target: 'Manhwa', before: 'Doujin' },
+            { id: 'e', label: 'E', kind: 'reject', bucket: 'Reject', target: null, before: 'Doujin' },
+        ], '_rejected');
+        assert.deepStrictEqual(answers, [
+            { keys: ['a', 'b'], answer: true },
+            { keys: ['c'], answer: false },
+            { keys: ['d'], bucket: 'Manhwa' },
+            { keys: ['e'], bucket: '_rejected' },
+        ]);
+    });
+
+    it('stageSorterReview posts {job, staged} JSON and needs a job id', async () => {
+        const fetchImpl = async (url, init) => {
+            assert.strictEqual(url, 'https://sorter.example/api/review/stage');
+            assert.strictEqual(init.headers['Content-Type'], 'application/json');
+            const body = JSON.parse(init.body);
+            assert.strictEqual(body.job, 'digest123');
+            assert.strictEqual(body.staged[0].kind, 'bucket');
+            return jsonResponse({ job: 'digest123', staged: 1, saved: true, journal: [{ event: 'stage' }] });
+        };
+        const out = await stageSorterReview('https://sorter.example', 'digest123', [
+            { id: 'k1', label: 'One', kind: 'bucket', bucket: 'Manga', target: 'Manga', before: 'Doujin' },
+        ], '', fetchImpl);
+        assert.deepStrictEqual(out, { job: 'digest123', staged: 1, saved: true, journal: [{ event: 'stage' }] });
+        const mustNotFetch = async () => { throw new Error('must not fetch'); };
+        await assert.rejects(stageSorterReview('https://sorter.example', '  ', [], '', mustNotFetch), /needs the sort job id/);
+    });
+
+    it('fetchReviewQueue carries staged/resumed for crash resume', async () => {
+        const fetchImpl = async () => jsonResponse({
+            pending: 2, review_category: 'Needs review', reject_bucket: 'Unsorted', buckets: ['Doujin'],
+            source: 'job-cache',
+            items: [{ key: '1:a#1', title: 'A', bucket: 'Doujin', question: 'Keep?', confidence: 0.5, candidates: [] }],
+            staged: [{ id: '1:a#1', label: 'A', kind: 'bucket', bucket: 'Manga', target: 'Manga', before: 'Doujin' }],
+            resumed: true,
+        });
+        const queue = await fetchReviewQueue('https://sorter.example', new Blob(['b']), { job: 'j1' }, '', fetchImpl);
+        assert.strictEqual(queue.resumed, true);
+        assert.strictEqual(queue.staged.length, 1);
+        assert.strictEqual(queue.staged[0].target, 'Manga');
+    });
+
+    it('fetchMediaQueue posts {out} JSON and normalizes items/defaults/staged', async () => {
+        const fetchImpl = async (url, init) => {
+            assert.strictEqual(url, 'https://sorter.example/api/media/queue');
+            assert.strictEqual(init.headers['Content-Type'], 'application/json');
+            const body = JSON.parse(init.body);
+            assert.strictEqual(body.out, '/home/me/Pictures/sorted');
+            return jsonResponse({
+                root: '/home/me/Pictures/sorted', pending: 1, buckets: ['Objects', 'Photographs'], reject_bucket: '_rejected',
+                items: [{
+                    path: '/home/me/Pictures/sorted/Objects/_ambiguous/odd_a.png', name: 'odd_a.png', bucket: 'Objects',
+                    question: 'Keep this in Objects?', evidence: 'bezel', confidence: 0.55,
+                    candidates: [{ bucket: 'Photographs', p: 0.5, why: 'next best' }],
+                    default: { bucket: 'Objects', p: 0.55, keep: true }, model: 'Qwen3-VL', passes: 2,
+                }],
+                staged: [{ id: 'odd.png', kind: 'bucket', bucket: 'Photographs' }],
+                resumed: false, committed: 12, session: 's.json', journal: [], journal_path: 'j.jsonl',
+            });
+        };
+        const queue = await fetchMediaQueue('https://sorter.example', { out: '/home/me/Pictures/sorted' }, 'secret', fetchImpl);
+        assert.strictEqual(queue.pending, 1);
+        assert.strictEqual(queue.items[0].default.bucket, 'Objects');
+        assert.strictEqual(queue.items[0].default.keep, true);
+        assert.strictEqual(queue.items[0].candidates[0].bucket, 'Photographs');
+        assert.strictEqual(queue.staged[0].target, 'Photographs');
+        const mustNotFetch = async () => { throw new Error('must not fetch'); };
+        await assert.rejects(fetchMediaQueue('https://sorter.example', { out: '' }, '', mustNotFetch), /sorted folder/);
+        await assert.rejects(fetchMediaQueue('https://sorter.example', { out: '/x\ny' }, '', mustNotFetch), /single line/);
+    });
+
+    it('stageMediaReview + submitMediaReview post the §4c shapes', async () => {
+        const stagedFetch = async (url, init) => {
+            assert.strictEqual(url, 'https://sorter.example/api/media/stage');
+            const body = JSON.parse(init.body);
+            assert.strictEqual(body.out, '/pics/sorted');
+            assert.strictEqual(body.staged[0].kind, 'bucket');
+            return jsonResponse({ staged: 1, review: 'staged', journal: [] });
+        };
+        const stagedOut = await stageMediaReview('https://sorter.example', '/pics/sorted', [
+            { id: '/pics/sorted/a.png', label: 'a.png', kind: 'bucket', bucket: 'Objects', target: 'Objects', before: 'Other' },
+        ], '', stagedFetch);
+        assert.strictEqual(stagedOut.review, 'staged');
+
+        const reviewFetch = async (url, init) => {
+            assert.strictEqual(url, 'https://sorter.example/api/media/review');
+            const body = JSON.parse(init.body);
+            assert.strictEqual(body.on_reject, 'reject');
+            assert.strictEqual(body.dry_run, true);
+            assert.deepStrictEqual(body.answers, [{ keys: ['a.png'], bucket: 'Objects' }]);
+            return jsonResponse({ asked: 1, kept: 0, moved: 1, skipped: 0, remaining: 0, staged: 0, session: 's', journal: [] });
+        };
+        const stats = await submitMediaReview('https://sorter.example', {
+            out: '/pics/sorted', answers: [{ keys: ['a.png'], bucket: 'Objects' }], onReject: 'reject', dryRun: true,
+        }, '', reviewFetch);
+        assert.strictEqual(stats.moved, 1);
+        assert.strictEqual(stats.remaining, 0);
+        const mustNotFetch = async () => { throw new Error('must not fetch'); };
+        await assert.rejects(submitMediaReview('https://sorter.example', { out: '/x', answers: [{ keys: ['a.png'], bucket: 'Objects' }], onReject: 'bogus' }, '', mustNotFetch), /on_reject/);
+    });
+
+    it('recheckMedia posts paths and normalizes refreshed items', async () => {
+        const fetchImpl = async (url, init) => {
+            assert.strictEqual(url, 'https://sorter.example/api/media/recheck');
+            const body = JSON.parse(init.body);
+            assert.deepStrictEqual(body.paths, ['/pics/a.png']);
+            return jsonResponse({
+                asked: 1, updated: 1, failed: 0, model: 'Qwen3-VL', remaining: 0,
+                items: [{ path: '/pics/a.png', name: 'a.png', bucket: 'Objects', question: 'q', evidence: '', confidence: null, candidates: [], default: null, model: 'Qwen3-VL', passes: 1 }],
+                staged: [], journal: [],
+            });
+        };
+        const out = await recheckMedia('https://sorter.example', { out: '/pics', paths: ['/pics/a.png'] }, '', fetchImpl);
+        assert.strictEqual(out.updated, 1);
+        assert.strictEqual(out.items[0].passes, 1);
+        assert.strictEqual(out.items[0].confidence, null);
+        const mustNotFetch = async () => { throw new Error('must not fetch'); };
+        await assert.rejects(recheckMedia('https://sorter.example', { out: '/pics', limit: 0 }, '', mustNotFetch), /Recheck limit/);
     });
 });

@@ -72,6 +72,57 @@ new UI code. Firefox has no Library feature today, so parity is out of scope
   tunnelled slot (Phase E of the handoff), and the full trade-window review
   interaction. Offline tests pin the contracts read from the slot sources.
 
+## Addendum 2027-01-02 — sorter UI pass (owner-selected sequence)
+
+Owner picked, from the remaining-items inventory
+(`KOBOLDCPP_REMAINING_FOR_NHDW.md`): **everything, sorter UI pass first,
+the rest sequenced on the worklist** — including *all* leftover routes and
+taxonomy chips built empty-ready. Landed in the Chrome tree (video 5011
+remains declined/out-of-scope):
+
+- **Sorter leftovers:** `GET /api/rules` (panel listing + Browse taxonomy
+  seeding), `GET /api/models`, `POST /api/review/stage` (Mihon staging
+  persistence keyed by `X-Sorter-Job`).
+- **Upscale extras:** `GET /api/models` (model-field datalist),
+  `GET /api/drive/info` (capability summary), `POST /api/build` dry-run
+  command display (`executed:false` asserted in UI; strip builds require
+  the source height since the slot reads no file).
+- **Trade-window review (§4b/§4d):** the per-row selects are replaced by
+  two panes mirroring the slot's own `web/review.html` — checkbox
+  multi-select with shift-range, filter box, all-with-candidate/all-in-
+  bucket helpers, candidate/default chips, keep/next/reject/named-bucket
+  destinations, click-to-stage/take-back, stage-all-under-most-likely.
+  Staging persists to the slot stage routes and browser storage; the
+  server's `staged` list is authoritative on load. Commits are grouped
+  batch answers; a failed commit keeps staging for retry. (Also fixes the
+  doctor button, which was never enabled by `updateRun`.)
+- **Media review (§4c):** full `/api/media/{queue,stage,review,recheck}`
+  client + pane UI, gated on `media_review`, with on-reject mode and
+  dry-run. Folder sorting over HTTP remains refused by design.
+- **Taxonomy chips (§3.4c):** `src/library/taxonomy.ts` normalizes
+  `taxonomy.json`, sidecar tags, and rules specs (mirroring the slot's
+  `_terms`/`bucket_tags`). Browse renders chips only after rules load;
+  clicking applies matching tags to the existing Browse filters. Chips
+  describe sorted pictures — never match conditions.
+- **Tests:** +22 (taxonomy 7, sorter 10, upscale 5). Chrome suite
+  **1165 passing / 4 pending**; webpack + smoke green. No `innerHTML` in
+  new UI code; every new call is health-gated and click-initiated.
+- **Sequencing recorded:** R1/R2/R5 amendments → Phase 8 `.pack` writer →
+  Phases 9–10 → operator runs. The R3 `.pack` header freeze and the §8.3
+  context default were explained to the owner and are deferred to Phase 8
+  (neither blocks the sorter pass or cover-only Task mode).
+- **`.pack` semantics (owner, same day):** optional feature; two sliders —
+  start page and pages-to-save, 1–1000 each — resolved against the title's
+  real length (short title asked for 1000 saves its whole length and counts
+  as a complete/full pack; anything else is partial). Chunks together are
+  the partial download both readers use (user Preview + Librarian sample
+  stage), never loose pages — a pack is literally the download constrained
+  by the sliders. Core landed in `src/library/samplePack.ts`
+  (resolver + chunk codec: a few pages per chunk file/load, each with a
+  ≤128-byte legacy offsets header, since 1000 offsets can't fit one header;
+  koboldcpp chunk discovery by wanted page is the P1 item). Slice Builder sliders + pack file IO
+  remain Phase 8 UI work. Spec: Librarian plan §3.1–3.2.
+
 ## Start the slots (operator host)
 
 ```sh

@@ -5,6 +5,7 @@
 const assert = require('assert');
 const {
     normalizeUpscaleUrl, probeUpscale, fetchUpscalePresets, upscaleImage, validateUpscaleOptions,
+    fetchUpscaleModels, fetchUpscaleDriveInfo, buildUpscalePlan,
 } = require('../build/test/library/upscaleEndpoint.js');
 
 function jsonResponse(body, status = 200) {
@@ -149,5 +150,111 @@ describe('upscaleEndpoint', () => {
 
     it('upscaleImage times out against a server that never answers', async () => {
         await assert.rejects(upscaleImage('https://upscale.example', new Blob(['i']), {}, '', hangingFetch, 25), /timed out/);
+    });
+
+    it('fetchUpscaleModels normalizes details and recommendations', async () => {
+        const fetchImpl = async (url, init) => {
+            assert.strictEqual(url, 'https://upscale.example/api/models');
+            assert.strictEqual(init.headers['X-Manga-Upscale-Token'], 'secret');
+            return jsonResponse({
+                models: [
+                    { value: '2x_AnimeJaNai_V2_Compact_36k.pth', kind: 'upscale', label: '2x compact (36k)', content: 'Anime', pros: 'fast', cons: 'soft', download_url: 'https://example/2x.pth' },
+                    { value: '4x-UltraSharp.pth', label: '4x ultrasharp' },
+                    { nope: true },
+                ],
+                recommendations: { manga: ['2x_AnimeJaNai_V2_Compact_36k.pth'], bad: 'nope' },
+            });
+        };
+        const out = await fetchUpscaleModels('https://upscale.example', 'secret', fetchImpl);
+        assert.strictEqual(out.models.length, 2);
+        assert.deepStrictEqual(out.models[0], {
+            value: '2x_AnimeJaNai_V2_Compact_36k.pth', label: '2x compact (36k)', content: 'Anime',
+            pros: 'fast', cons: 'soft', downloadUrl: 'https://example/2x.pth',
+        });
+        assert.strictEqual(out.models[1].downloadUrl, null);
+        assert.deepStrictEqual(out.recommendations.manga, ['2x_AnimeJaNai_V2_Compact_36k.pth']);
+        assert.ok(!('bad' in out.recommendations));
+    });
+
+    it('fetchUpscaleDriveInfo merges health + capabilities and rejects foreign slots', async () => {
+        const fetchImpl = async (url) => {
+            assert.strictEqual(url, 'https://upscale.example/api/drive/info');
+            return jsonResponse({
+                ...HEALTH, drive_thru: true, learned_models_runnable: false,
+                capabilities: { still_image_upscale: true, strip_slicing: true, upload_download: true, dry_run_build: true },
+            });
+        };
+        const info = await fetchUpscaleDriveInfo('https://upscale.example', '', fetchImpl);
+        assert.strictEqual(info.driveThru, true);
+        assert.strictEqual(info.stillImageUpscale, true);
+        assert.strictEqual(info.dryRunBuild, true);
+        assert.strictEqual(info.learnedBackendConfigured, false);
+        assert.strictEqual(info.maxUploadBytes, 67108864);
+        const foreign = async () => jsonResponse({ result: 'Other', slot: 'manga-picture-upscale' });
+        await assert.rejects(fetchUpscaleDriveInfo('https://upscale.example', '', foreign), /not a compatible Manga Upscale slot/);
+    });
+
+    it('buildUpscalePlan posts a wire plan + paths and returns executed:false', async () => {
+        const fetchImpl = async (url, init) => {
+            assert.strictEqual(url, 'https://upscale.example/api/build');
+            assert.strictEqual(init.headers['Content-Type'], 'application/json');
+            const body = JSON.parse(init.body);
+            assert.strictEqual(body.input, 'page01.png');
+            assert.strictEqual(body.output, 'page01_2x.png');
+            assert.deepStrictEqual(body.plan, {
+                content_type: 'manga', scale: 2, format: 'png', upscale_model: 'none',
+            });
+            assert.ok(!('upscale_command' in body) && !('upscale_command' in body.plan), 'operator config must never be sent');
+            return jsonResponse({
+                commands: [['ffmpeg', '-i', 'page01.png', 'page01_2x.png']],
+                command_lines: ['ffmpeg -i page01.png page01_2x.png'],
+                output: 'page01_2x.png', scale_factor: 2, warnings: ['low disk'], executed: false,
+                findings: [],
+            });
+        };
+        const out = await buildUpscalePlan('https://upscale.example', {
+            input: 'page01.png', output: 'page01_2x.png', options: { contentType: 'manga' },
+        }, '', fetchImpl);
+        assert.strictEqual(out.executed, false);
+        assert.deepStrictEqual(out.warnings, ['low disk']);
+        assert.strictEqual(out.commandLines[0], 'ffmpeg -i page01.png page01_2x.png');
+    });
+
+    it('buildUpscalePlan requires input height with strip height and single-line paths', async () => {
+        const mustNotFetch = async () => { throw new Error('must not fetch'); };
+        await assert.rejects(
+            buildUpscalePlan('https://upscale.example', { input: 'a.png', output: 'b.png', options: { stripHeight: 2048 } }, '', mustNotFetch),
+            /Strip height needs the source image height/,
+        );
+        await assert.rejects(
+            buildUpscalePlan('https://upscale.example', { input: 'a.png\nrm -rf /', output: 'b.png' }, '', mustNotFetch),
+            /single line/,
+        );
+        await assert.rejects(
+            buildUpscalePlan('https://upscale.example', { input: '', output: 'b.png' }, '', mustNotFetch),
+            /input path/,
+        );
+    });
+
+    it('buildUpscalePlan sends strip fields with input height and surfaces slot 400s', async () => {
+        const fetchImpl = async (url, init) => {
+            const body = JSON.parse(init.body);
+            assert.strictEqual(body.plan.strip_height, 2048);
+            assert.strictEqual(body.plan.input_height, 6000);
+            assert.strictEqual(body.plan.overlap, 64);
+            return jsonResponse({
+                commands: [], command_lines: ['ffmpeg ...'], output: 'b.png', scale_factor: 2,
+                warnings: [], executed: false, findings: [],
+            });
+        };
+        await buildUpscalePlan('https://upscale.example', {
+            input: 'tall.png', output: 'b.png', inputHeight: 6000,
+            options: { stripHeight: 2048, overlap: 64 },
+        }, '', fetchImpl);
+        const bad = async () => jsonResponse({ error: "learned model 'x.pth' needs an operator-configured upscale_command" }, 400);
+        await assert.rejects(
+            buildUpscalePlan('https://upscale.example', { input: 'a.png', output: 'b.png', options: { upscaleModel: 'x.pth' } }, '', bad),
+            /upscale_command/,
+        );
     });
 });

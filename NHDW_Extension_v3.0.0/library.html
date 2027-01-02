@@ -33,6 +33,7 @@
       <h1 id="browseHeading">Browse the offline index</h1>
       <p class="hint">Tag filters are AND filters within a source: tick chips, add more, results shrink to titles carrying every ticked tag. Everything here runs on the imported index — no site requests, so no lag and no round-trips. Thumbnails load live from the source's own servers; titles you browse are cached locally as you go.</p>
       <div id="watchBar"></div>
+      <div id="taxonomyBar" class="hint" role="status" aria-live="polite" hidden></div>
       <div id="browseLayout">
         <aside id="chipSidebar" aria-label="Tag filters"></aside>
         <div id="browseMain">
@@ -235,11 +236,19 @@
       <label>Content type <select id="upscaleContentType"><option value="auto">Auto</option><option value="manga">Manga</option><option value="manhwa">Manhwa</option></select></label>
       <label>Scale <select id="upscaleScale"><option value="1">1x</option><option value="2" selected>2x</option><option value="3">3x</option><option value="4">4x</option></select></label>
       <label>Output format <select id="upscaleFormat"><option value="png" selected>PNG</option><option value="webp">WebP</option><option value="jpg">JPEG</option></select></label>
-      <label for="upscaleModel">Learned model filename (optional) <input id="upscaleModel" type="text" placeholder="none — lanczos resize only" autocomplete="off" spellcheck="false"></label>
+      <label for="upscaleModel">Learned model filename (optional) <input id="upscaleModel" type="text" list="upscaleModelList" placeholder="none — lanczos resize only" autocomplete="off" spellcheck="false"></label>
+      <datalist id="upscaleModelList"></datalist>
       <label for="upscaleStripHeight">Strip height, rows (optional, tall strips) <input id="upscaleStripHeight" type="number" min="1" step="1" placeholder="e.g. 2048" autocomplete="off"></label>
       <label for="upscaleOverlap">Strip overlap, rows <input id="upscaleOverlap" type="number" min="0" step="1" placeholder="0" autocomplete="off"></label>
       <div class="buttons"><button id="upscaleRun" type="button" disabled>Upscale selected image</button></div>
       <p id="upscaleRunStatus" class="hint" role="status" aria-live="polite">Choose an image. Nothing is uploaded until you click Upscale.</p>
+      <div class="buttons"><button id="upscaleModelsRun" type="button" class="secondary" disabled>Load models &amp; drive info</button></div>
+      <p class="hint">Dry-run build: ask the slot for the exact command lines it would run (on the operator host) without uploading or executing anything — the slot answers <code>executed: false</code>. Paths below are on the operator host, not file pickers.</p>
+      <label for="upscaleBuildInput">Build input path (operator host) <input id="upscaleBuildInput" type="text" placeholder="page01.png" autocomplete="off" spellcheck="false"></label>
+      <label for="upscaleBuildOutput">Build output path (operator host) <input id="upscaleBuildOutput" type="text" placeholder="page01_2x.png" autocomplete="off" spellcheck="false"></label>
+      <label for="upscaleInputHeight">Source image height, rows (only with strip height) <input id="upscaleInputHeight" type="number" min="1" step="1" placeholder="e.g. 6000" autocomplete="off"></label>
+      <div class="buttons"><button id="upscaleBuildRun" type="button" class="secondary" disabled>Build command (dry run)</button></div>
+      <pre id="upscaleBuildResult" class="hint" aria-live="polite"></pre>
       <h2 id="sorterHeading">Library Sorter</h2>
       <p class="hint">Connect to the standalone Library Sorter slot (default port <code>5013</code> on loopback) — the Librarian-side companion that sorts a Mihon backup into categories and classifies single pictures. It never upscales (that is the 5012 slot above) and never sorts a local folder over HTTP. Upload happens only when you explicitly click Sort, Classify, Load review queue, or Commit review. The returned backup downloads as a new file for you to restore in Mihon (Settings → Backup → Restore); your uploaded backup is never modified server-side.</p>
       <label for="sorterUrl">Sorter slot URL <input id="sorterUrl" type="url" placeholder="http&#58;//127.0.0.1:5013" autocomplete="off" spellcheck="false"></label>
@@ -249,6 +258,7 @@
         <button id="sorterTest" type="button" class="secondary">Test connection</button>
         <button id="sorterStartOpen" type="button" class="secondary">Open sorter start page</button>
         <button id="sorterDoctorRun" type="button" class="secondary" disabled>Run slot doctor checks</button>
+        <button id="sorterRulesRun" type="button" class="secondary" disabled>Load rules &amp; models</button>
         <button id="sorterClear" type="button" class="secondary">Clear</button>
       </div>
       <p id="sorterSettingsStatus" class="hint" role="status" aria-live="polite">No Sorter URL saved.</p>
@@ -258,11 +268,39 @@
       <label class="check"><input id="sorterAllEntries" type="checkbox"> Also sort catalogued entries that are not in the library</label>
       <div class="buttons"><button id="sorterRun" type="button" disabled>Sort backup</button></div>
       <p id="sorterRunStatus" class="hint" role="status" aria-live="polite">Choose a backup. Nothing is uploaded until you click Sort backup.</p>
-      <div id="sorterReviewHost"></div>
-      <div class="buttons"><button id="sorterReviewLoad" type="button" class="secondary" disabled>Load review queue</button><button id="sorterReviewCommit" type="button" disabled>Commit review</button></div>
+      <div id="sorterReviewHost">
+        <p class="hint">Trade window: tick pending entries (shift-click for a range), click a destination to stage them, click a staged entry to send it back. Staging is saved on the slot and in this browser, so a reload resumes the same pane; nothing is decided until Commit.</p>
+        <label for="sorterReviewFilter">Filter pending <input id="sorterReviewFilter" type="search" placeholder="title words" spellcheck="false"></label>
+        <div id="sorterReviewHelpers" class="buttons"></div>
+        <div class="tradePanes">
+          <div class="tradePane"><h3 id="sorterReviewPendingTitle">Pending</h3><div id="sorterReviewPending"></div></div>
+          <div class="tradePane"><h3 id="sorterReviewStagedTitle">Staged</h3><div id="sorterReviewStaged"></div></div>
+        </div>
+        <h3>Move selected to</h3>
+        <div id="sorterReviewDests" class="buttons"></div>
+      </div>
+      <div class="buttons"><button id="sorterReviewLoad" type="button" class="secondary" disabled>Load review queue</button><button id="sorterReviewDefaults" type="button" class="secondary" disabled>Stage all under most likely</button><button id="sorterReviewClear" type="button" class="secondary" disabled>Return all staged</button><button id="sorterReviewCommit" type="button" disabled>Commit review</button></div>
       <p id="sorterReviewStatus" class="hint" role="status" aria-live="polite">After a non-dry-run sort, load the review queue to answer its yes/no questions.</p>
       <label for="sorterClassifyFile">Picture to classify <input id="sorterClassifyFile" type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/gif"></label>
       <div class="buttons"><button id="sorterClassifyRun" type="button" class="secondary" disabled>Where does this belong?</button></div>
+      <h3 id="sorterMediaHeading">Media folder review</h3>
+      <p class="hint">Review the ambiguous pictures left by an operator-host <code>sorter.py media</code> run. Sorting a folder itself stays on the operator host (CLI only — folder-to-bucket over HTTP is refused by design); this panel drives the same two-pane review over <code>/api/media/*</code>, which the slot only serves when started with <code>--media-root</code>. The folder path below is on the operator host.</p>
+      <label for="sorterMediaOut">Sorted folder path (operator host) <input id="sorterMediaOut" type="text" placeholder="/home/me/Pictures/sorted" autocomplete="off" spellcheck="false"></label>
+      <label for="sorterMediaRules">Rules path (optional) <input id="sorterMediaRules" type="text" placeholder="blank = folder/slot rules" autocomplete="off" spellcheck="false"></label>
+      <label>On reject (“no” without a bucket) <select id="sorterMediaOnReject"><option value="next" selected>Next bucket (runner-up)</option><option value="ask">Ask — leave pending</option><option value="reject">Reject (_rejected)</option></select></label>
+      <label class="check"><input id="sorterMediaDryRun" type="checkbox"> Dry run — report the moves, move nothing</label>
+      <div id="sorterMediaHost">
+        <label for="sorterMediaFilter">Filter pending <input id="sorterMediaFilter" type="search" placeholder="name words" spellcheck="false"></label>
+        <div id="sorterMediaHelpers" class="buttons"></div>
+        <div class="tradePanes">
+          <div class="tradePane"><h3 id="sorterMediaPendingTitle">Pending</h3><div id="sorterMediaPending"></div></div>
+          <div class="tradePane"><h3 id="sorterMediaStagedTitle">Staged</h3><div id="sorterMediaStaged"></div></div>
+        </div>
+        <h3>Move selected to</h3>
+        <div id="sorterMediaDests" class="buttons"></div>
+      </div>
+      <div class="buttons"><button id="sorterMediaLoad" type="button" class="secondary" disabled>Load media queue</button><button id="sorterMediaDefaults" type="button" class="secondary" disabled>Stage all under most likely</button><button id="sorterMediaRecheck" type="button" class="secondary" disabled>Re-ask model (recheck)</button><button id="sorterMediaClear" type="button" class="secondary" disabled>Return all staged</button><button id="sorterMediaCommit" type="button" disabled>Commit media review</button></div>
+      <p id="sorterMediaStatus" class="hint" role="status" aria-live="polite">Enter the sorted folder from your media run, then Load media queue. Nothing moves until Commit.</p>
       <pre id="sorterResult" class="hint" aria-live="polite"></pre>
       <h2>Watches</h2>
       <p class="hint">A watch is a saved tag combination (e.g. vanilla + english) with a one-click refresh: it walks each tag's newest listings on the source's documented API — sequentially, one page at a time, politely rate-limited — and stops at the first title the index already knows, merging only genuinely new titles. New titles carry a NEW badge in Browse until you clear them. Refreshes never run in parallel, and a rate limit stops the refresh with words instead of retrying.</p>

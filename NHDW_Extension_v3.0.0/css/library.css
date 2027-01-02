@@ -310,6 +310,16 @@ button.crossChip:hover { border-color: var(--accent-ink); }
 .volumeDuplicate p { margin: 3px 0; overflow-wrap: anywhere; }
 #volumeReconnect { margin-bottom: 12px; }
 #volumeReconnect button { margin-left: 8px; }
+/* Sorter trade-window review (§4b/§4c): pending | staged panes. */
+.tradePanes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 8px 0; }
+.tradePane { min-height: 40px; border: 1px solid var(--line); border-radius: var(--radius-md); padding: 8px; background: var(--surface); }
+.tradePane h3 { margin: 0 0 6px; font-size: 13px; }
+.tradeRow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 2px; border-bottom: 1px solid var(--line); }
+.tradeRow.sel { background: var(--surface-2); }
+.tradeName { font-weight: 600; }
+.tradeMeta { color: var(--ink-2); font-size: 12px; }
+#taxonomyBar { margin: 4px 0 8px; }
+@media (max-width: 640px) { .tradePanes { grid-template-columns: 1fr; } }
 #selectionBar { flex-wrap: wrap; }
 #selectionBar button { flex: 0 0 auto; }
 @media (max-width: 480px) { .translationFields label { flex-basis: 100%; } .volumeRow span { flex-basis: 100%; } }

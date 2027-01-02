@@ -52,8 +52,9 @@ import { normalizeLibrarianToken, normalizeLibrarianUrl, normalizeTranslatorToke
 import { downloadTranslationFile, getTranslationStatus, isTerminalTranslation, startLibraryTranslation, startUploadTranslation, supportedTranslationFile, TranslationStatus } from "./translatorJobs";
 import { fetchLibrarianThumbnail, librarianThumbKey, LibrarianItem, searchLibrarian } from "./librarianEndpoint";
 import { normalizeRedrawUrl, probeRedraw, redrawImage, REDRAW_URL_STORAGE, REDRAW_TOKEN_STORAGE, REDRAW_TOKEN_URL_STORAGE } from "./redrawEndpoint";
-import { normalizeUpscaleUrl, probeUpscale, upscaleImage, UPSCALE_URL_STORAGE, UPSCALE_TOKEN_STORAGE, UPSCALE_TOKEN_URL_STORAGE, UpscaleOptions } from "./upscaleEndpoint";
-import { classifyImage, fetchReviewQueue, fetchSorterDoctor, normalizeSorterUrl, probeSorter, sortMihonBackup, submitReviewAnswers, SORTER_URL_STORAGE, SORTER_TOKEN_STORAGE, SORTER_TOKEN_URL_STORAGE, SorterHealth, SorterReviewAnswer, SorterReviewQueue } from "./sorterEndpoint";
+import { buildUpscalePlan, fetchUpscaleDriveInfo, fetchUpscaleModels, normalizeUpscaleUrl, probeUpscale, upscaleImage, UPSCALE_URL_STORAGE, UPSCALE_TOKEN_STORAGE, UPSCALE_TOKEN_URL_STORAGE, UpscaleOptions } from "./upscaleEndpoint";
+import { classifyImage, fetchMediaQueue, fetchReviewQueue, fetchSorterDoctor, fetchSorterModels, fetchSorterRules, groupStagedAnswers, normalizeSorterUrl, normalizeStagedEntries, probeSorter, recheckMedia, sortMihonBackup, stageMediaReview, stageSorterReview, submitMediaReview, submitReviewAnswers, SORTER_URL_STORAGE, SORTER_TOKEN_STORAGE, SORTER_TOKEN_URL_STORAGE, SorterHealth, SorterMediaItem, SorterMediaQueue, SorterQuestion, SorterReviewQueue, SorterStagedEntry } from "./sorterEndpoint";
+import { chipsFromRulesSpec, mergeTaxonomyChips, TaxonomyChip } from "./taxonomy";
 import { chooseVolume, dataRootSupported, forgetVolume, regrantVolume, rememberVolumeObservations, renameVolume, setPrimaryVolume, volumeStates, VolumeState } from "./volumeManager";
 import { cleanDuplicates, DuplicateGroup, moveUniqueAsset, redundantCopies, scanVolumeDuplicates, VolumeAsset } from "./volumeReconcile";
 import { composeGalleryKey, toGalleryKey } from "../utils/siteKeys";
@@ -2182,6 +2183,10 @@ function wireUpscale(): void {
     const runStatus = $("upscaleRunStatus");
     const imageInput = $("upscaleImageFile") as HTMLInputElement;
     const runButton = $("upscaleRun") as HTMLButtonElement;
+    const modelsButton = $("upscaleModelsRun") as HTMLButtonElement;
+    const buildButton = $("upscaleBuildRun") as HTMLButtonElement;
+    const buildResult = $("upscaleBuildResult");
+    const modelList = $("upscaleModelList") as HTMLDataListElement;
     const downloadBlob = (blob: Blob, filename: string) => {
         const objectUrl = URL.createObjectURL(blob); const anchor = document.createElement("a");
         anchor.href = objectUrl; anchor.download = filename;
@@ -2193,7 +2198,20 @@ function wireUpscale(): void {
     let healthKey = "";
     const currentHealthKey = () => { try { return normalizeUpscaleUrl(urlInput.value) + "\n" + tokenInput.value.trim(); } catch (_) { return ""; } };
     const setSettings = (message: string, bad = false) => { settingsStatus.textContent = message; settingsStatus.className = bad ? "hint bad" : "hint"; };
-    const updateRun = () => { runButton.disabled = busy || !healthKey || healthKey !== currentHealthKey() || !imageInput.files?.length; };
+    const updateRun = () => {
+        const gatedNow = !!healthKey && healthKey === currentHealthKey();
+        runButton.disabled = busy || !gatedNow || !imageInput.files?.length;
+        modelsButton.disabled = busy || !gatedNow;
+        buildButton.disabled = busy || !gatedNow;
+    };
+    const fillModelList = (values: string[]) => {
+        modelList.textContent = "";
+        for (const value of values) {
+            const option = document.createElement("option");
+            option.value = value;
+            modelList.appendChild(option);
+        }
+    };
     try {
         chrome.storage.local.get({ [UPSCALE_URL_STORAGE]: "", [UPSCALE_TOKEN_STORAGE]: "", [UPSCALE_TOKEN_URL_STORAGE]: "" }, (data: any) => {
             try {
@@ -2237,6 +2255,12 @@ function wireUpscale(): void {
                 const cap = result.maxUploadBytes > 0 ? " Upload limit ≈" + Math.round(result.maxUploadBytes / 1048576) + " MB." : "";
                 setSettings("Connected to MangaPictureUpscale v" + result.version + ". " + (result.learnedBackendConfigured ? "Learned backend configured." : "No learned backend configured — results are lanczos resizes.") + cap);
                 updateRun();
+                // Best-effort catalog for the model field's suggestions; the
+                // free-text field still works if this fetch fails.
+                void fetchUpscaleModels(url, token, window.fetch.bind(window)).then((catalog) => {
+                    if (currentHealthKey() !== url + "\n" + token) return;
+                    fillModelList(catalog.models.map((model) => model.value));
+                }).catch(() => { /* suggestions only */ });
             }).catch((error) => {
                 if (currentHealthKey() !== url + "\n" + token) return;
                 healthKey = ""; updateRun(); setSettings(error instanceof Error ? error.message : "Upscale connection failed.", true);
@@ -2276,7 +2300,437 @@ function wireUpscale(): void {
         }).catch((error) => { runStatus.textContent = error instanceof Error ? error.message : "Upscale failed."; })
             .then(() => { busy = false; updateRun(); });
     });
+    modelsButton.addEventListener("click", () => {
+        if (busy) return;
+        if (!healthKey || healthKey !== currentHealthKey()) { runStatus.textContent = "Test the Upscale connection successfully first."; updateRun(); return; }
+        let url = "";
+        try { url = normalizeUpscaleUrl(urlInput.value); if (!url) throw new Error("Save an Upscale URL in Settings first."); }
+        catch (error) { runStatus.textContent = error instanceof Error ? error.message : "Upscale URL is invalid."; return; }
+        const token = tokenInput.value.trim();
+        const fetcher = window.fetch.bind(window);
+        busy = true; updateRun(); runStatus.textContent = "Loading the slot's model catalog and drive info…";
+        void fetchUpscaleDriveInfo(url, token, fetcher).then((info) => fetchUpscaleModels(url, token, fetcher).then((catalog) => ({ info, catalog }))).then(({ info, catalog }) => {
+            fillModelList(catalog.models.map((model) => model.value));
+            const lines = [
+                "Drive info: drive-thru " + (info.driveThru ? "on" : "off") + " · FFmpeg " + (info.ffmpegAvailable ? "available" : "NOT found on the slot host") + " · learned backend " + (info.learnedBackendConfigured ? "configured" : "not configured (lanczos only)") + " · models bundled: " + info.modelsBundled + (info.maxUploadBytes > 0 ? " · upload limit ≈" + Math.round(info.maxUploadBytes / 1048576) + " MB" : ""),
+                "Models (" + catalog.models.length + "):",
+            ];
+            for (const model of catalog.models) lines.push("- " + model.value + " — " + model.label + (model.content ? " (" + model.content + ")" : "") + (model.downloadUrl ? " · " + model.downloadUrl : ""));
+            const recommendations = Object.entries(catalog.recommendations).filter(([, models]) => models.length);
+            if (recommendations.length) lines.push("Recommended: " + recommendations.map(([content, models]) => content + " → " + models.join(", ")).join("; "));
+            buildResult.textContent = lines.join("\n");
+            runStatus.textContent = "Model catalog loaded into the Learned model field's suggestions. Nothing was uploaded.";
+        }).catch((error) => { runStatus.textContent = error instanceof Error ? error.message : "Loading models/drive info failed."; })
+            .then(() => { busy = false; updateRun(); });
+    });
+    buildButton.addEventListener("click", () => {
+        if (busy) return;
+        if (!healthKey || healthKey !== currentHealthKey()) { runStatus.textContent = "Test the Upscale connection successfully first."; updateRun(); return; }
+        let url = "";
+        try { url = normalizeUpscaleUrl(urlInput.value); if (!url) throw new Error("Save an Upscale URL in Settings first."); }
+        catch (error) { runStatus.textContent = error instanceof Error ? error.message : "Upscale URL is invalid."; return; }
+        const intOrUndefined = (id: string) => {
+            const raw = ($(id) as HTMLInputElement).value.trim();
+            return raw === "" ? undefined : Number(raw);
+        };
+        const options: UpscaleOptions = {
+            contentType: ($("upscaleContentType") as HTMLSelectElement).value,
+            scale: Number(($("upscaleScale") as HTMLSelectElement).value),
+            format: ($("upscaleFormat") as HTMLSelectElement).value,
+            upscaleModel: ($("upscaleModel") as HTMLInputElement).value.trim() || undefined,
+            stripHeight: intOrUndefined("upscaleStripHeight"),
+            overlap: intOrUndefined("upscaleOverlap"),
+        };
+        busy = true; updateRun(); runStatus.textContent = "Asking the slot for a dry-run command build (nothing executes)…";
+        void buildUpscalePlan(url, {
+            input: ($("upscaleBuildInput") as HTMLInputElement).value,
+            output: ($("upscaleBuildOutput") as HTMLInputElement).value,
+            inputHeight: intOrUndefined("upscaleInputHeight"),
+            options,
+        }, tokenInput.value.trim(), window.fetch.bind(window)).then((result) => {
+            const lines: string[] = [];
+            if (result.executed) lines.push("WARNING: the slot reports executed:true — unexpected for a dry-run build; do not treat this as a preview.");
+            lines.push("Dry-run command lines (executed: " + result.executed + "):");
+            for (const line of result.commandLines) lines.push(line);
+            for (const warning of result.warnings) lines.push("warning: " + warning);
+            for (const finding of result.findings) lines.push("[" + finding.level + "] " + finding.message);
+            buildResult.textContent = lines.join("\n");
+            runStatus.textContent = "Dry run built. Copy the command to the operator host to run it; nh-dw executed and uploaded nothing.";
+        }).catch((error) => { runStatus.textContent = error instanceof Error ? error.message : "Dry-run build failed."; })
+            .then(() => { busy = false; updateRun(); });
+    });
     updateRun();
+}
+
+// Trade-window pane (§4b/§4c) shared by the Mihon review queue and the
+// media folder review, mirroring the slot's own `web/review.html`: pending
+// entries on the left (checkbox multi-select with shift-range, a filter box,
+// candidate helpers), destinations in the middle, staged groups on the
+// right. Clicking a staged entry sends it back; nothing is committed until
+// the caller submits the grouped answers. Staging itself is persisted by
+// the caller's onChange (slot stage routes + browser storage, §4d).
+interface TradeItemView {
+    id: string;
+    label: string;
+    bucket: string;
+    question: string;
+    evidence: string;
+    confidence: number | null;
+    candidates: Array<{ bucket: string; p: number; why?: string }>;
+    defaultBucket: string;
+    defaultP: number | null;
+    defaultKeep: boolean;
+    model: string;
+    passes: number;
+}
+
+interface TradePaneConfig {
+    items: () => TradeItemView[];
+    queueBuckets: () => string[];
+    staged: () => SorterStagedEntry[];
+    applyStaged: (entries: SorterStagedEntry[]) => void;
+    filterInput: HTMLInputElement;
+    pendingHost: HTMLElement;
+    stagedHost: HTMLElement;
+    destsHost: HTMLElement;
+    helpersHost: HTMLElement;
+    pendingTitle: HTMLElement;
+    stagedTitle: HTMLElement;
+    onChange: () => void;
+}
+
+function createTradePane(cfg: TradePaneConfig) {
+    const selected = new Set<string>();
+    let anchorLast = "";
+    const stagedIds = () => new Set(cfg.staged().map((entry) => entry.id));
+    const pendingViews = () => cfg.items().filter((item) => !stagedIds().has(item.id));
+    const displayBucket = (kind: string, target: string | null): string => {
+        if (kind === "bucket") return target || "";
+        if (kind === "keep") return "Keep in current bucket";
+        if (kind === "next") return "Next bucket (runner-up)";
+        return "Reject";
+    };
+    const stage = (kind: string, target: string | null, onlyIds?: string[]): number => {
+        const pending = pendingViews();
+        const wanted = onlyIds
+            ? pending.filter((item) => onlyIds.includes(item.id))
+            : (selected.size ? pending.filter((item) => selected.has(item.id)) : pending);
+        if (!wanted.length) return 0;
+        const bucket = displayBucket(kind, target);
+        const entries = wanted.map((item) => ({
+            id: item.id,
+            label: item.label,
+            kind: kind as SorterStagedEntry["kind"],
+            bucket,
+            target: kind === "bucket" ? target : null,
+            before: item.bucket,
+        }));
+        cfg.applyStaged([...cfg.staged(), ...entries]);
+        selected.clear();
+        cfg.onChange();
+        render();
+        return entries.length;
+    };
+    const unstage = (id: string): void => {
+        const next = cfg.staged().filter((entry) => entry.id !== id);
+        if (next.length === cfg.staged().length) return;
+        cfg.applyStaged(next);
+        selected.delete(id);
+        cfg.onChange();
+        render();
+    };
+    const selectRange = (toId: string): void => {
+        const order = cfg.items().map((item) => item.id);
+        const anchorId = anchorLast && selected.has(anchorLast) ? anchorLast : (Array.from(selected).pop() || "");
+        const from = order.indexOf(anchorId);
+        const to = order.indexOf(toId);
+        if (from < 0 || to < 0) return;
+        for (let i = Math.min(from, to); i <= Math.max(from, to); i += 1) selected.add(order[i]);
+    };
+    const renderHelpers = (): void => {
+        cfg.helpersHost.textContent = "";
+        const pending = pendingViews();
+        if (!pending.length) return;
+        const addButton = (text: string, title: string, action: () => void): void => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "secondary";
+            button.textContent = text;
+            button.title = title;
+            button.addEventListener("click", action);
+            cfg.helpersHost.appendChild(button);
+        };
+        addButton("Select all pending", "Tick every unstaged entry", () => {
+            for (const item of pending) selected.add(item.id);
+            render();
+        });
+        addButton("Select none", "Clear the ticked entries", () => {
+            selected.clear();
+            render();
+        });
+        const candidateCounts = new Map<string, number>();
+        const bucketCounts = new Map<string, number>();
+        for (const item of pending) {
+            if (item.bucket) bucketCounts.set(item.bucket, (bucketCounts.get(item.bucket) || 0) + 1);
+            for (const candidate of item.candidates) {
+                if (candidate.bucket) candidateCounts.set(candidate.bucket, (candidateCounts.get(candidate.bucket) || 0) + 1);
+            }
+        }
+        const topEntries = (counts: Map<string, number>) => Array.from(counts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 8);
+        for (const [bucket, count] of topEntries(candidateCounts)) {
+            addButton("All → " + bucket + " (" + count + ")", "Select every pending entry with candidate " + bucket, () => {
+                selected.clear();
+                for (const item of pendingViews()) {
+                    if (item.candidates.some((c) => c.bucket === bucket)) selected.add(item.id);
+                }
+                render();
+            });
+        }
+        for (const [bucket, count] of topEntries(bucketCounts)) {
+            addButton("All in " + bucket + " (" + count + ")", "Select every pending entry currently in " + bucket, () => {
+                selected.clear();
+                for (const item of pendingViews()) {
+                    if (item.bucket === bucket) selected.add(item.id);
+                }
+                render();
+            });
+        }
+    };
+    const renderPending = (): void => {
+        cfg.pendingHost.textContent = "";
+        const needle = cfg.filterInput.value.trim().toLowerCase();
+        const stagedNow = stagedIds();
+        const visible = cfg.items().filter((item) => !stagedNow.has(item.id)
+            && (!needle || (item.label + " " + item.question).toLowerCase().includes(needle)));
+        cfg.pendingTitle.textContent = "Pending (" + visible.length + "/" + cfg.items().length + ")";
+        if (!visible.length) {
+            const empty = document.createElement("p");
+            empty.className = "hint";
+            empty.textContent = cfg.items().length ? "Nothing left matches." : "Nothing pending.";
+            cfg.pendingHost.appendChild(empty);
+            return;
+        }
+        const addChip = (parent: HTMLElement, text: string, title: string, id: string, bucket: string): void => {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "chip";
+            chip.textContent = text;
+            chip.title = title;
+            chip.dataset.tradeId = id;
+            chip.dataset.tradeBucket = bucket;
+            parent.appendChild(chip);
+        };
+        for (const item of visible) {
+            const row = document.createElement("div");
+            row.className = "tradeRow" + (selected.has(item.id) ? " sel" : "");
+            row.dataset.tradeId = item.id;
+            const checkbox = document.createElement("input");
+            checkbox.type = "checkbox";
+            checkbox.checked = selected.has(item.id);
+            checkbox.dataset.tradeCheck = item.id;
+            checkbox.setAttribute("aria-label", "Select " + item.label);
+            row.appendChild(checkbox);
+            const name = document.createElement("span");
+            name.className = "tradeName";
+            name.textContent = item.label;
+            name.title = item.evidence || item.question;
+            row.appendChild(name);
+            const meta = document.createElement("span");
+            meta.className = "tradeMeta";
+            meta.textContent = item.bucket + (item.confidence != null ? " · " + Math.round(item.confidence * 100) + "%" : "")
+                + (item.model ? " · " + item.model.split(".")[0].slice(0, 16) + (item.passes ? " ·" + item.passes + "x" : "") : "");
+            row.appendChild(meta);
+            if (item.evidence) {
+                const evidence = document.createElement("span");
+                evidence.className = "tradeMeta";
+                evidence.textContent = item.evidence;
+                row.appendChild(evidence);
+            }
+            if (item.defaultBucket) {
+                const share = item.defaultP != null ? " " + item.defaultP.toFixed(2) : "";
+                const text = item.defaultBucket === item.bucket
+                    ? "keep" + share
+                    : "default: " + item.defaultBucket + share;
+                addChip(row, text, "Most likely bucket — click to stage this entry", item.id, item.defaultBucket);
+            }
+            for (const candidate of item.candidates.slice(0, 3)) {
+                if (candidate.bucket === item.defaultBucket) continue;
+                addChip(row, candidate.bucket + " " + Math.round(candidate.p * 100) + "%", candidate.why || "Stage in " + candidate.bucket, item.id, candidate.bucket);
+            }
+            cfg.pendingHost.appendChild(row);
+        }
+    };
+    const renderDests = (): void => {
+        cfg.destsHost.textContent = "";
+        const names = new Set<string>(cfg.queueBuckets());
+        for (const item of cfg.items()) {
+            if (item.bucket) names.add(item.bucket);
+            for (const candidate of item.candidates) if (candidate.bucket) names.add(candidate.bucket);
+        }
+        for (const entry of cfg.staged()) if (entry.target) names.add(entry.target);
+        const addDest = (text: string, kind: string, bucket: string): void => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "secondary";
+            button.textContent = text;
+            button.dataset.tradeDest = kind;
+            if (bucket) button.dataset.tradeDestBucket = bucket;
+            cfg.destsHost.appendChild(button);
+        };
+        for (const name of Array.from(names).filter(Boolean).sort((a, b) => a.localeCompare(b))) {
+            addDest(name, "bucket", name);
+        }
+        addDest("Keep in current bucket", "keep", "");
+        addDest("Next bucket (runner-up)", "next", "");
+        addDest("Reject", "reject", "");
+    };
+    const renderStaged = (): void => {
+        cfg.stagedHost.textContent = "";
+        cfg.stagedTitle.textContent = "Staged (" + cfg.staged().length + ")";
+        if (!cfg.staged().length) {
+            const empty = document.createElement("p");
+            empty.className = "hint";
+            empty.textContent = "Nothing staged yet.";
+            cfg.stagedHost.appendChild(empty);
+            return;
+        }
+        const groups = new Map<string, SorterStagedEntry[]>();
+        for (const entry of cfg.staged()) {
+            const group = groups.get(entry.bucket) || [];
+            group.push(entry);
+            groups.set(entry.bucket, group);
+        }
+        for (const bucket of Array.from(groups.keys()).sort((a, b) => a.localeCompare(b))) {
+            const heading = document.createElement("p");
+            heading.className = "chipGroupTitle";
+            heading.textContent = bucket + " (" + (groups.get(bucket) || []).length + ")";
+            cfg.stagedHost.appendChild(heading);
+            const wrap = document.createElement("div");
+            for (const entry of groups.get(bucket) || []) {
+                const chip = document.createElement("button");
+                chip.type = "button";
+                chip.className = "chip";
+                chip.textContent = entry.label.slice(0, 40);
+                chip.title = entry.id + " — click to take it back";
+                chip.dataset.tradeUnstage = entry.id;
+                wrap.appendChild(chip);
+            }
+            cfg.stagedHost.appendChild(wrap);
+        }
+    };
+    function render(): void {
+        renderHelpers();
+        renderPending();
+        renderDests();
+        renderStaged();
+    }
+    cfg.pendingHost.addEventListener("click", (event) => {
+        const target = event.target as HTMLElement;
+        const chip = target.closest("[data-trade-bucket]") as HTMLElement | null;
+        if (chip) {
+            const id = chip.dataset.tradeId || "";
+            const bucket = chip.dataset.tradeBucket || "";
+            if (id && bucket) stage("bucket", bucket, [id]);
+            return;
+        }
+        if ((target as HTMLInputElement).type === "checkbox") return;
+        const row = target.closest("[data-trade-id]") as HTMLElement | null;
+        if (!row) return;
+        const id = row.dataset.tradeId || "";
+        if (!id) return;
+        if (event.shiftKey && selected.size) selectRange(id);
+        else if (selected.has(id)) selected.delete(id);
+        else { selected.add(id); anchorLast = id; }
+        render();
+    });
+    cfg.pendingHost.addEventListener("change", (event) => {
+        const input = event.target as HTMLInputElement;
+        const id = input.dataset.tradeCheck || "";
+        if (!id) return;
+        if (input.checked) { selected.add(id); anchorLast = id; }
+        else selected.delete(id);
+        render();
+    });
+    cfg.destsHost.addEventListener("click", (event) => {
+        const button = (event.target as HTMLElement).closest("[data-trade-dest]") as HTMLElement | null;
+        if (!button) return;
+        const kind = button.dataset.tradeDest || "";
+        const bucket = button.dataset.tradeDestBucket || "";
+        if (kind === "keep" || kind === "next" || kind === "reject") stage(kind, null);
+        else if (kind === "bucket" && bucket) stage("bucket", bucket);
+    });
+    cfg.stagedHost.addEventListener("click", (event) => {
+        const chip = (event.target as HTMLElement).closest("[data-trade-unstage]") as HTMLElement | null;
+        if (chip && chip.dataset.tradeUnstage) unstage(chip.dataset.tradeUnstage);
+    });
+    cfg.filterInput.addEventListener("input", () => render());
+    return {
+        render,
+        clearSelection: (): void => { selected.clear(); anchorLast = ""; },
+        selectedIds: (): string[] => Array.from(selected),
+        pendingIds: (): string[] => pendingViews().map((item) => item.id),
+        stageDefaults: (): number => {
+            const waiting = pendingViews();
+            if (!waiting.length) return 0;
+            const entries = waiting.map((item) => {
+                const target = item.defaultBucket || item.bucket;
+                return {
+                    id: item.id,
+                    label: item.label,
+                    kind: "bucket" as SorterStagedEntry["kind"],
+                    bucket: target,
+                    target,
+                    before: item.bucket,
+                };
+            });
+            cfg.applyStaged([...cfg.staged(), ...entries]);
+            selected.clear();
+            cfg.onChange();
+            render();
+            return entries.length;
+        },
+        clearStaged: (): void => {
+            if (!cfg.staged().length) return;
+            cfg.applyStaged([]);
+            selected.clear();
+            cfg.onChange();
+            render();
+        },
+    };
+}
+
+function mihonTradeView(item: SorterQuestion): TradeItemView {
+    return {
+        id: item.key,
+        label: item.title,
+        bucket: item.bucket,
+        question: item.question,
+        evidence: "",
+        confidence: item.confidence,
+        candidates: item.candidates,
+        defaultBucket: "",
+        defaultP: null,
+        defaultKeep: false,
+        model: "",
+        passes: 0,
+    };
+}
+
+function mediaTradeView(item: SorterMediaItem): TradeItemView {
+    return {
+        id: item.path || item.name,
+        label: item.name || item.path,
+        bucket: item.bucket,
+        question: item.question,
+        evidence: item.evidence,
+        confidence: item.confidence,
+        candidates: item.candidates,
+        defaultBucket: item.default ? item.default.bucket : "",
+        defaultP: item.default ? item.default.p : null,
+        defaultKeep: item.default ? item.default.keep : false,
+        model: item.model,
+        passes: item.passes,
+    };
 }
 
 function wireSorter(): void {
@@ -2285,6 +2739,7 @@ function wireSorter(): void {
     const settingsStatus = $("sorterSettingsStatus");
     const runStatus = $("sorterRunStatus");
     const reviewStatus = $("sorterReviewStatus");
+    const mediaStatus = $("sorterMediaStatus");
     const resultPre = $("sorterResult");
     const backupInput = $("sorterBackupFile") as HTMLInputElement;
     const classifyInput = $("sorterClassifyFile") as HTMLInputElement;
@@ -2292,9 +2747,20 @@ function wireSorter(): void {
     const classifyButton = $("sorterClassifyRun") as HTMLButtonElement;
     const reviewLoadButton = $("sorterReviewLoad") as HTMLButtonElement;
     const reviewCommitButton = $("sorterReviewCommit") as HTMLButtonElement;
+    const reviewDefaultsButton = $("sorterReviewDefaults") as HTMLButtonElement;
+    const reviewClearButton = $("sorterReviewClear") as HTMLButtonElement;
     const startOpenButton = $("sorterStartOpen") as HTMLButtonElement;
     const doctorRunButton = $("sorterDoctorRun") as HTMLButtonElement;
-    const reviewHost = $("sorterReviewHost");
+    const rulesButton = $("sorterRulesRun") as HTMLButtonElement;
+    const mediaOutInput = $("sorterMediaOut") as HTMLInputElement;
+    const mediaRulesInput = $("sorterMediaRules") as HTMLInputElement;
+    const mediaOnReject = $("sorterMediaOnReject") as HTMLSelectElement;
+    const mediaDryRun = $("sorterMediaDryRun") as HTMLInputElement;
+    const mediaLoadButton = $("sorterMediaLoad") as HTMLButtonElement;
+    const mediaDefaultsButton = $("sorterMediaDefaults") as HTMLButtonElement;
+    const mediaRecheckButton = $("sorterMediaRecheck") as HTMLButtonElement;
+    const mediaClearButton = $("sorterMediaClear") as HTMLButtonElement;
+    const mediaCommitButton = $("sorterMediaCommit") as HTMLButtonElement;
     const downloadBlob = (blob: Blob, filename: string) => {
         const objectUrl = URL.createObjectURL(blob); const anchor = document.createElement("a");
         anchor.href = objectUrl; anchor.download = filename;
@@ -2308,19 +2774,160 @@ function wireSorter(): void {
     let sortedBlob: Blob | null = null;
     let sortedJob = "";
     let reviewQueue: SorterReviewQueue | null = null;
+    let mediaQueue: SorterMediaQueue | null = null;
+    let mihonStaged: SorterStagedEntry[] = [];
+    let mediaStaged: SorterStagedEntry[] = [];
     const currentHealthKey = () => { try { return normalizeSorterUrl(urlInput.value) + "\n" + tokenInput.value.trim(); } catch (_) { return ""; } };
     const gated = () => !!healthKey && healthKey === currentHealthKey();
     const setSettings = (message: string, bad = false) => { settingsStatus.textContent = message; settingsStatus.className = bad ? "hint bad" : "hint"; };
+    const setMediaStatus = (message: string, bad = false) => { mediaStatus.textContent = message; mediaStatus.className = bad ? "hint bad" : "hint"; };
+    const readLocalStaged = (key: string): SorterStagedEntry[] => {
+        try {
+            const raw = window.localStorage.getItem(key);
+            return raw ? normalizeStagedEntries(JSON.parse(raw)) : [];
+        } catch (_) { return []; }
+    };
+    const writeLocalStaged = (key: string, entries: SorterStagedEntry[]): void => {
+        try { window.localStorage.setItem(key, JSON.stringify(entries)); } catch (_) { /* storage unavailable */ }
+    };
+    const clearLocalStaged = (key: string): void => {
+        try { window.localStorage.removeItem(key); } catch (_) { /* storage unavailable */ }
+    };
+    const mihonKey = () => "nhdw-sorter-mihon:" + (sortedJob || "upload");
+    const mediaKey = () => "nhdw-sorter-media:" + mediaOutInput.value.trim();
+    const saveMihonStaged = (): void => {
+        writeLocalStaged(mihonKey(), mihonStaged);
+        if (sortedJob && gated()) {
+            try {
+                void stageSorterReview(requireUrl(), sortedJob, mihonStaged, tokenInput.value.trim(), window.fetch.bind(window)).catch(() => { /* journal keeps the local copy authoritative on next load */ });
+            } catch (_) { /* URL changed mid-flight; local copy still saved */ }
+        }
+        updateRun();
+    };
+    const saveMediaStaged = (): void => {
+        const out = mediaOutInput.value.trim();
+        writeLocalStaged(mediaKey(), mediaStaged);
+        if (out && gated()) {
+            try {
+                void stageMediaReview(requireUrl(), out, mediaStaged, tokenInput.value.trim(), window.fetch.bind(window)).catch(() => { /* local copy still saved */ });
+            } catch (_) { /* URL changed mid-flight */ }
+        }
+        updateRun();
+    };
+    const mihonPane = createTradePane({
+        items: () => (reviewQueue ? reviewQueue.items.map(mihonTradeView) : []),
+        queueBuckets: () => (reviewQueue ? reviewQueue.buckets : []),
+        staged: () => mihonStaged,
+        applyStaged: (entries) => { mihonStaged = entries; },
+        filterInput: $("sorterReviewFilter") as HTMLInputElement,
+        pendingHost: $("sorterReviewPending"),
+        stagedHost: $("sorterReviewStaged"),
+        destsHost: $("sorterReviewDests"),
+        helpersHost: $("sorterReviewHelpers"),
+        pendingTitle: $("sorterReviewPendingTitle"),
+        stagedTitle: $("sorterReviewStagedTitle"),
+        onChange: saveMihonStaged,
+    });
+    const mediaPane = createTradePane({
+        items: () => (mediaQueue ? mediaQueue.items.map(mediaTradeView) : []),
+        queueBuckets: () => (mediaQueue ? mediaQueue.buckets : []),
+        staged: () => mediaStaged,
+        applyStaged: (entries) => { mediaStaged = entries; },
+        filterInput: $("sorterMediaFilter") as HTMLInputElement,
+        pendingHost: $("sorterMediaPending"),
+        stagedHost: $("sorterMediaStaged"),
+        destsHost: $("sorterMediaDests"),
+        helpersHost: $("sorterMediaHelpers"),
+        pendingTitle: $("sorterMediaPendingTitle"),
+        stagedTitle: $("sorterMediaStagedTitle"),
+        onChange: saveMediaStaged,
+    });
+    const restoreMihonStaged = (queue: SorterReviewQueue): void => {
+        const validIds = new Set(queue.items.map((item) => item.key));
+        if (queue.staged !== null) {
+            // The server knows: an empty list after a commit must not resurrect.
+            mihonStaged = queue.staged.filter((entry) => validIds.has(entry.id));
+        } else {
+            mihonStaged = readLocalStaged(mihonKey()).filter((entry) => validIds.has(entry.id));
+        }
+        mihonPane.clearSelection();
+    };
+    const restoreMediaStaged = (queue: SorterMediaQueue): void => {
+        const validIds = new Set(queue.items.map((item) => item.path || item.name));
+        if (queue.staged !== null) {
+            mediaStaged = queue.staged.filter((entry) => validIds.has(entry.id));
+        } else {
+            mediaStaged = readLocalStaged(mediaKey()).filter((entry) => validIds.has(entry.id));
+        }
+        mediaPane.clearSelection();
+    };
     const updateRun = () => {
-        runButton.disabled = busy || !gated() || !backupInput.files?.length;
-        classifyButton.disabled = busy || !gated() || !health?.classifyImage || !classifyInput.files?.length;
-        reviewLoadButton.disabled = busy || !gated() || !(sortedBlob || backupInput.files?.length);
-        reviewCommitButton.disabled = busy || !gated() || !reviewQueue || !reviewQueue.items.length;
+        const isGated = gated();
+        runButton.disabled = busy || !isGated || !backupInput.files?.length;
+        classifyButton.disabled = busy || !isGated || !health?.classifyImage || !classifyInput.files?.length;
+        reviewLoadButton.disabled = busy || !isGated || !(sortedBlob || backupInput.files?.length);
+        reviewCommitButton.disabled = busy || !isGated || !mihonStaged.length;
+        reviewDefaultsButton.disabled = busy || !isGated || !reviewQueue?.items.length;
+        reviewClearButton.disabled = busy || !isGated || !mihonStaged.length;
+        doctorRunButton.disabled = busy || !isGated;
+        rulesButton.disabled = busy || !isGated;
+        mediaLoadButton.disabled = busy || !isGated || !health?.mediaReview || !mediaOutInput.value.trim();
+        mediaDefaultsButton.disabled = busy || !isGated || !mediaQueue?.items.length;
+        mediaRecheckButton.disabled = busy || !isGated || !mediaQueue?.items.length;
+        mediaClearButton.disabled = busy || !isGated || !mediaStaged.length;
+        mediaCommitButton.disabled = busy || !isGated || !mediaStaged.length;
     };
     const requireUrl = (): string => {
         const url = normalizeSorterUrl(urlInput.value);
         if (!url) throw new Error("Save a Sorter URL in Settings first.");
         return url;
+    };
+    const applyTaxonomyChip = (chip: TaxonomyChip): void => {
+        const wanted = new Set([chip.bucket, ...chip.tags].map((value) => value.toLowerCase()));
+        let applied = 0;
+        for (const source of sources) {
+            for (const [tagId, tag] of source.tags) {
+                if (wanted.has(tag.n.toLowerCase())) {
+                    source.activeChips.add(tagId);
+                    applied += 1;
+                }
+            }
+        }
+        shownCount = WINDOW_STEP;
+        renderChips();
+        renderResults();
+        const note = $("taxonomyStatus");
+        if (note) {
+            note.textContent = applied
+                ? "Applied " + applied + " matching tag filter(s) from '" + chip.bucket + "'."
+                : "No tags in the loaded index match '" + chip.bucket + "' yet — taxonomy tags describe sorted pictures first.";
+        }
+    };
+    const renderTaxonomyBar = (chips: TaxonomyChip[]): void => {
+        const bar = $("taxonomyBar");
+        bar.textContent = "";
+        if (!chips.length) {
+            bar.hidden = true;
+            return;
+        }
+        bar.hidden = false;
+        const intro = document.createElement("span");
+        intro.textContent = "Sorter taxonomy: ";
+        bar.appendChild(intro);
+        for (const chip of chips) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "chip";
+            button.textContent = chip.bucket;
+            button.title = (chip.description ? chip.description + " — " : "") + "tags: " + chip.tags.join(", ") + " (click to apply matching Browse tag filters)";
+            button.addEventListener("click", () => applyTaxonomyChip(chip));
+            bar.appendChild(button);
+            bar.appendChild(document.createTextNode(" "));
+        }
+        const note = document.createElement("span");
+        note.id = "taxonomyStatus";
+        note.textContent = "Chips describe sorted pictures; clicking applies any matching tags to Browse filters.";
+        bar.appendChild(note);
     };
     try {
         chrome.storage.local.get({ [SORTER_URL_STORAGE]: "", [SORTER_TOKEN_STORAGE]: "", [SORTER_TOKEN_URL_STORAGE]: "" }, (data: any) => {
@@ -2362,7 +2969,7 @@ function wireSorter(): void {
             void probeSorter(url, token, window.fetch.bind(window)).then((result) => {
                 if (currentHealthKey() !== url + "\n" + token) return;
                 healthKey = url + "\n" + token; health = result;
-                setSettings("Connected to LibrarySorter v" + result.version + (result.model ? " (" + result.model + (result.vision ? ", vision" : ", no vision") + ")" : "") + ". " + (result.classifyImage ? "Classify available." : "Rules/offline sorting only — no model endpoint configured on the slot."));
+                setSettings("Connected to LibrarySorter v" + result.version + (result.model ? " (" + result.model + (result.vision ? ", vision" : ", no vision") + ")" : "") + ". " + (result.classifyImage ? "Classify available. " : "Rules/offline sorting only — no model endpoint configured on the slot. ") + (result.mediaReview ? "Media review available (slot started with --media-root)." : "Media review off (slot has no --media-root)."));
                 updateRun();
             }).catch((error) => {
                 if (currentHealthKey() !== url + "\n" + token) return;
@@ -2406,8 +3013,34 @@ function wireSorter(): void {
         }).catch((error) => { runStatus.textContent = error instanceof Error ? error.message : "Doctor checks failed."; })
             .then(() => { busy = false; updateRun(); });
     });
+    rulesButton.addEventListener("click", () => {
+        if (busy) return;
+        if (!gated()) { runStatus.textContent = "Test the Sorter connection successfully first."; updateRun(); return; }
+        let url = "";
+        try { url = requireUrl(); } catch (error) { runStatus.textContent = error instanceof Error ? error.message : "Sorter URL is invalid."; return; }
+        const token = tokenInput.value.trim();
+        const fetcher = window.fetch.bind(window);
+        busy = true; updateRun(); runStatus.textContent = "Loading the slot's rules and model info…";
+        void fetchSorterRules(url, token, fetcher).then((rules) => fetchSorterModels(url, token, fetcher).then((models) => ({ rules, models }))).then(({ rules, models }) => {
+            const lines = ["Model endpoint: " + (models.endpoint || "(none — offline rules only)") + (models.model ? " · model " + models.model + (models.vision ? " · vision" : " · no vision") : "")];
+            const describeSpec = (label: string, spec: typeof rules.mihon): void => {
+                lines.push(label + " rules" + (spec.mode ? " (" + spec.mode + ")" : "") + " — default bucket: " + (spec.defaultBucket || "(none)") + ", " + spec.buckets.length + " bucket(s):");
+                for (const bucket of spec.buckets) lines.push("- " + bucket.name + (bucket.description ? " — " + bucket.description : ""));
+            };
+            describeSpec("Mihon", rules.mihon);
+            describeSpec("Media", rules.media);
+            resultPre.textContent = lines.join("\n");
+            const chips = mergeTaxonomyChips(chipsFromRulesSpec(rules.mihon), chipsFromRulesSpec(rules.media));
+            renderTaxonomyBar(chips);
+            runStatus.textContent = chips.length
+                ? "Rules loaded. " + chips.length + " taxonomy chip(s) added to Browse above the results."
+                : "Rules loaded. No bucket tags to seed Browse chips.";
+        }).catch((error) => { runStatus.textContent = error instanceof Error ? error.message : "Loading rules/models failed."; })
+            .then(() => { busy = false; updateRun(); });
+    });
     backupInput.addEventListener("change", updateRun);
     classifyInput.addEventListener("change", updateRun);
+    mediaOutInput.addEventListener("input", updateRun);
     runButton.addEventListener("click", () => {
         if (busy) return;
         if (!gated()) { runStatus.textContent = "Test the Sorter connection successfully before submitting files."; updateRun(); return; }
@@ -2422,7 +3055,7 @@ function wireSorter(): void {
             dryRun,
             allEntries: ($("sorterAllEntries") as HTMLInputElement).checked,
         }, tokenInput.value.trim(), window.fetch.bind(window)).then((result) => {
-            reviewQueue = null; reviewHost.textContent = "";
+            reviewQueue = null; mihonStaged = []; mihonPane.clearSelection(); mihonPane.render();
             if (result.kind === "plan") {
                 sortedBlob = null; sortedJob = "";
                 const s = result.summary;
@@ -2440,7 +3073,8 @@ function wireSorter(): void {
                 downloadBlob(result.blob, stem + ".sorted.tachibk");
                 runStatus.textContent = "Sort finished. Restore the downloaded sorted backup in Mihon (Settings → Backup → Restore)." +
                     (result.reviewHeader ? " " + result.reviewHeader + " entr(y/ies) need review — load the review queue below." : "") +
-                    (result.bucketsHeader ? " Buckets: " + result.bucketsHeader + "." : "");
+                    (result.bucketsHeader ? " Buckets: " + result.bucketsHeader + "." : "") +
+                    (sortedJob ? " Staging is saved against this sort's job id." : " (This slot sent no job id, so staging survives in this browser only.)");
             }
         }).catch((error) => { runStatus.textContent = error instanceof Error ? error.message : "Sort failed."; })
             .then(() => { busy = false; updateRun(); });
@@ -2470,55 +3104,145 @@ function wireSorter(): void {
         busy = true; updateRun(); reviewStatus.textContent = "Loading the review queue…";
         void fetchReviewQueue(url, source, sortedJob ? { job: sortedJob } : {}, tokenInput.value.trim(), window.fetch.bind(window)).then((queue) => {
             reviewQueue = queue;
-            reviewHost.textContent = "";
-            if (!queue.items.length) {
-                reviewStatus.textContent = "Nothing is waiting for review in this backup.";
-            } else {
-                for (const item of queue.items) {
-                    const row = document.createElement("div");
-                    const label = document.createElement("label");
-                    label.textContent = item.title + " → " + item.bucket + "? " + item.question + " ";
-                    const select = document.createElement("select");
-                    select.dataset.key = item.key;
-                    const addOption = (value: string, text: string) => {
-                        const option = document.createElement("option");
-                        option.value = value; option.textContent = text; select.appendChild(option);
-                    };
-                    addOption("keep", "Keep in " + item.bucket);
-                    addOption("next", "Next bucket (runner-up)");
-                    for (const candidate of item.candidates) addOption("bucket:" + candidate.bucket, candidate.bucket + " (" + Math.round(candidate.p * 100) + "%)");
-                    label.appendChild(select);
-                    row.appendChild(label);
-                    reviewHost.appendChild(row);
-                }
-                reviewStatus.textContent = queue.pending + " pending entr(y/ies). Choose a destination per row, then Commit review.";
-            }
+            restoreMihonStaged(queue);
+            mihonPane.render();
+            reviewStatus.textContent = queue.items.length
+                ? queue.pending + " pending entr(y/ies)" + (mihonStaged.length ? " · " + mihonStaged.length + " staged restored" : "") + (queue.resumed ? " (from the slot journal)" : "") + ". Tick entries, click a destination to stage them, then Commit review."
+                : "Nothing is waiting for review in this backup.";
         }).catch((error) => { reviewStatus.textContent = error instanceof Error ? error.message : "Loading the review queue failed."; })
             .then(() => { busy = false; updateRun(); });
+    });
+    reviewDefaultsButton.addEventListener("click", () => {
+        if (busy || !reviewQueue) return;
+        const stagedNow = mihonPane.stageDefaults();
+        reviewStatus.textContent = stagedNow
+            ? "Staged " + stagedNow + " entr(y/ies) under their most likely bucket (not committed)."
+            : "Nothing pending to file.";
+        updateRun();
+    });
+    reviewClearButton.addEventListener("click", () => {
+        if (busy) return;
+        mihonPane.clearStaged();
+        reviewStatus.textContent = "All staged entries returned to Pending. Nothing was committed.";
+        updateRun();
     });
     reviewCommitButton.addEventListener("click", () => {
         if (busy) return;
         if (!gated() || !reviewQueue) { reviewStatus.textContent = "Load the review queue first."; updateRun(); return; }
         const source: Blob | File | undefined = sortedBlob || backupInput.files?.[0] || undefined;
-        if (!source) return;
+        if (!source || !mihonStaged.length) return;
         let url = "";
-        try { url = requireUrl(); } catch (error) { reviewStatus.textContent = error instanceof Error ? error.message : "Sorter URL is invalid."; return; }
-        const answers: SorterReviewAnswer[] = [];
-        for (const select of Array.from(reviewHost.querySelectorAll<HTMLSelectElement>("select"))) {
-            const key = select.dataset.key || "";
-            if (!key) continue;
-            if (select.value === "keep") answers.push({ key, answer: true });
-            else if (select.value === "next") answers.push({ key, answer: false });
-            else if (select.value.startsWith("bucket:")) answers.push({ key, bucket: select.value.slice("bucket:".length) });
-        }
-        busy = true; updateRun(); reviewStatus.textContent = "Committing review answers…";
+        let answers: ReturnType<typeof groupStagedAnswers>;
+        try {
+            url = requireUrl();
+            answers = groupStagedAnswers(mihonStaged, reviewQueue.rejectBucket);
+        } catch (error) { reviewStatus.textContent = error instanceof Error ? error.message : "Sorter URL is invalid."; return; }
+        busy = true; updateRun(); reviewStatus.textContent = "Committing " + mihonStaged.length + " staged entr(y/ies)…";
         void submitReviewAnswers(url, source, answers, {}, tokenInput.value.trim(), window.fetch.bind(window)).then((result) => {
             downloadBlob(result.blob, "reviewed.tachibk");
-            reviewQueue = null; reviewHost.textContent = "";
+            mihonStaged = []; clearLocalStaged(mihonKey());
+            reviewQueue = null; mihonPane.clearSelection(); mihonPane.render();
             reviewStatus.textContent = "Review committed. Restore the downloaded reviewed backup in Mihon; the file you uploaded was not modified.";
-        }).catch((error) => { reviewStatus.textContent = error instanceof Error ? error.message : "Committing the review failed."; })
+        }).catch((error) => {
+            reviewStatus.textContent = (error instanceof Error ? error.message : "Committing the review failed.") + " The staged list is kept — press Commit again to retry only the remainder.";
+        }).then(() => { busy = false; updateRun(); });
+    });
+    mediaLoadButton.addEventListener("click", () => {
+        if (busy) return;
+        if (!gated()) { setMediaStatus("Test the Sorter connection successfully first.", true); updateRun(); return; }
+        if (!health?.mediaReview) { setMediaStatus("Media review is off on this slot — start it with --media-root (see its start page). Folder sorting itself stays on the operator host by design.", true); updateRun(); return; }
+        let url = "";
+        try { url = requireUrl(); } catch (error) { setMediaStatus(error instanceof Error ? error.message : "Sorter URL is invalid.", true); return; }
+        const out = mediaOutInput.value;
+        const rules = mediaRulesInput.value.trim() || undefined;
+        busy = true; updateRun(); setMediaStatus("Loading the media review queue…");
+        void fetchMediaQueue(url, { out, rules }, tokenInput.value.trim(), window.fetch.bind(window)).then((queue) => {
+            mediaQueue = queue;
+            restoreMediaStaged(queue);
+            mediaPane.render();
+            setMediaStatus(queue.pending + " pending picture(s) across " + queue.buckets.length + " bucket(s)"
+                + (mediaStaged.length ? " · " + mediaStaged.length + " staged restored" : "")
+                + (queue.committed ? " · " + queue.committed + " committed in earlier sessions" : "")
+                + (queue.resumed ? " (session replayed from journal)" : "")
+                + ". Tick pictures, click a destination to stage, then Commit.");
+        }).catch((error) => { setMediaStatus(error instanceof Error ? error.message : "Loading the media queue failed.", true); })
             .then(() => { busy = false; updateRun(); });
     });
+    mediaDefaultsButton.addEventListener("click", () => {
+        if (busy || !mediaQueue) return;
+        const stagedNow = mediaPane.stageDefaults();
+        setMediaStatus(stagedNow
+            ? "Staged " + stagedNow + " picture(s) under their most likely bucket (not committed)."
+            : "Nothing pending to file.");
+        updateRun();
+    });
+    mediaClearButton.addEventListener("click", () => {
+        if (busy) return;
+        mediaPane.clearStaged();
+        setMediaStatus("All staged pictures returned to Pending. Nothing was moved.");
+        updateRun();
+    });
+    mediaRecheckButton.addEventListener("click", () => {
+        if (busy) return;
+        if (!gated() || !mediaQueue) { setMediaStatus("Load the media queue first."); updateRun(); return; }
+        let url = "";
+        try { url = requireUrl(); } catch (error) { setMediaStatus(error instanceof Error ? error.message : "Sorter URL is invalid.", true); return; }
+        const out = mediaOutInput.value;
+        const picked = mediaPane.selectedIds();
+        const paths = picked.length ? picked : mediaPane.pendingIds();
+        if (!paths.length) { setMediaStatus("Nothing pending to re-ask about."); return; }
+        const rules = mediaRulesInput.value.trim() || undefined;
+        busy = true; updateRun(); setMediaStatus("Re-asking the model about " + paths.length + " picture(s)… (nothing moves)");
+        void recheckMedia(url, { out, paths, rules }, tokenInput.value.trim(), window.fetch.bind(window)).then((result) => {
+            if (mediaQueue) {
+                mediaQueue = { ...mediaQueue, items: result.items, pending: result.remaining };
+            }
+            mediaPane.clearSelection();
+            mediaPane.render();
+            setMediaStatus("Re-asked " + result.asked + ", updated " + result.updated + ", failed " + result.failed
+                + (result.model ? " · " + result.model : "") + " · " + result.remaining + " still pending."
+                + (result.failed ? " The failed ones kept their previous reading." : ""), result.failed > 0);
+        }).catch((error) => { setMediaStatus(error instanceof Error ? error.message : "Recheck failed.", true); })
+            .then(() => { busy = false; updateRun(); });
+    });
+    mediaCommitButton.addEventListener("click", () => {
+        if (busy) return;
+        if (!gated() || !mediaQueue) { setMediaStatus("Load the media queue first."); updateRun(); return; }
+        if (!mediaStaged.length) return;
+        let url = "";
+        let answers: ReturnType<typeof groupStagedAnswers>;
+        try {
+            url = requireUrl();
+            answers = groupStagedAnswers(mediaStaged, mediaQueue.rejectBucket);
+        } catch (error) { setMediaStatus(error instanceof Error ? error.message : "Sorter URL is invalid.", true); return; }
+        const out = mediaOutInput.value;
+        const rules = mediaRulesInput.value.trim() || undefined;
+        const dryRun = mediaDryRun.checked;
+        busy = true; updateRun(); setMediaStatus(dryRun ? "Dry-running " + mediaStaged.length + " staged move(s)…" : "Committing " + mediaStaged.length + " staged move(s) on the operator host…");
+        void submitMediaReview(url, {
+            out, answers, onReject: mediaOnReject.value, dryRun, rules,
+        }, tokenInput.value.trim(), window.fetch.bind(window)).then((stats) => {
+            const summary = "asked " + stats.asked + ", moved " + stats.moved + ", kept " + stats.kept + ", rejected " + stats.rejected + ", skipped " + stats.skipped
+                + (stats.unasked != null ? ", unasked " + stats.unasked : "") + ", still pending " + stats.remaining;
+            resultPre.textContent = "Media review (" + (dryRun ? "dry run" : "commit") + "): " + summary + ".";
+            if (dryRun) {
+                // A dry run previews only: keep the staged list so the user can adjust and re-run.
+                setMediaStatus("Dry run: " + summary + ". Nothing moved; the staged list is kept.");
+                return undefined;
+            }
+            // Staging is replaced from the reloaded queue's server copy below.
+            return fetchMediaQueue(url, { out, rules }, tokenInput.value.trim(), window.fetch.bind(window)).then((queue) => {
+                mediaQueue = queue;
+                restoreMediaStaged(queue);
+                mediaPane.render();
+                setMediaStatus("Committed (" + summary + "). The queue was reloaded; anything left staged stays staged.");
+            });
+        }).catch((error) => {
+            setMediaStatus((error instanceof Error ? error.message : "Committing the media review failed.") + " The staged list is kept — press Commit again to retry the remainder.", true);
+        }).then(() => { busy = false; updateRun(); });
+    });
+    mihonPane.render();
+    mediaPane.render();
     updateRun();
 }
 

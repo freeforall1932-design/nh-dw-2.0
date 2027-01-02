@@ -41,6 +41,8 @@
         "src/library/redrawEndpoint.ts",
         "src/library/upscaleEndpoint.ts",
         "src/library/sorterEndpoint.ts",
+        "src/library/taxonomy.ts",
+        "src/library/samplePack.ts",
         "src/library/webUiApi.ts",
         "src/library/translatorJobs.ts",
         "src/library/librarianEndpoint.ts",

@@ -7,6 +7,8 @@
 // Contract: koboldcpp `library-app/NHDW_WIRING.md` §3. This slot sorts and
 // reviews; it never upscales (that is the 5012 slot) and it never sorts a
 // local folder over HTTP (`media_folder_sort` is always false by design).
+import { flattenRuleTerms, RulesSpecBucket } from "./taxonomy";
+
 export const SORTER_URL_STORAGE = "librarySorterUrl";
 export const SORTER_TOKEN_STORAGE = "librarySorterToken";
 export const SORTER_TOKEN_URL_STORAGE = "librarySorterTokenUrl";
@@ -323,6 +325,9 @@ export interface SorterReviewQueue {
     reviewCategory: string;
     rejectBucket: string;
     source: string;
+    /** Server-persisted staged list (crash resume, §4d), or null when the slot sent none. */
+    staged: SorterStagedEntry[] | null;
+    resumed: boolean;
 }
 
 /** `POST /api/review/queue` — pending yes/no questions, without re-asking the model. */
@@ -348,6 +353,8 @@ export async function fetchReviewQueue(
         reviewCategory: typeof data.review_category === "string" && data.review_category ? data.review_category : "Needs review",
         rejectBucket: typeof data.reject_bucket === "string" ? data.reject_bucket : "",
         source: typeof data.source === "string" ? data.source : "",
+        staged: Array.isArray(data.staged) ? normalizeStagedEntries(data.staged) : null,
+        resumed: data.resumed === true,
     };
 }
 
@@ -398,5 +405,469 @@ export async function submitReviewAnswers(
         blob: await response.blob(),
         bucketsHeader: response.headers.get("X-Sorter-Buckets"),
         reviewHeader: response.headers.get("X-Sorter-Review"),
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Trade-window staging (§4b/§4c/§4d) — shared by the Mihon review queue and
+// the media folder review. A staged entry mirrors the slot's own review
+// page (`web/review.html`): {id, label, kind, bucket, target, before}, where
+// kind is keep / next / reject / bucket. Staging is client state first; the
+// stage routes persist it server-side (journal + session) so a crash or a
+// reload resumes the same pane. Nothing is committed until Finish.
+// ---------------------------------------------------------------------------
+
+export type SorterStagedKind = "keep" | "next" | "reject" | "bucket";
+
+export interface SorterStagedEntry {
+    id: string;
+    label: string;
+    kind: SorterStagedKind;
+    /** Display bucket (the slot page stores the human label here for keep/next/reject). */
+    bucket: string;
+    /** Destination bucket for kind "bucket"; null for keep/next/reject. */
+    target: string | null;
+    before: string;
+}
+
+const STAGED_KINDS: SorterStagedKind[] = ["keep", "next", "reject", "bucket"];
+
+function stagedEntryId(raw: any): string {
+    if (!raw || typeof raw !== "object") return "";
+    for (const field of ["id", "key", "path", "name", "title"]) {
+        if (typeof raw[field] === "string" && raw[field]) return raw[field];
+    }
+    return "";
+}
+
+function parseStagedEntry(raw: any, strict: boolean): SorterStagedEntry | null {
+    const fail = (message: string): null => {
+        if (strict) throw new Error(message);
+        return null;
+    };
+    if (!raw || typeof raw !== "object") return fail("Each staged entry must be an object.");
+    const id = stagedEntryId(raw);
+    if (!id) return fail("Each staged entry needs an id (or key/path/name/title).");
+    let kind = typeof raw.kind === "string" ? raw.kind : "";
+    const target = typeof raw.target === "string" && raw.target ? raw.target : null;
+    const bucket = typeof raw.bucket === "string" ? raw.bucket : "";
+    if (!kind) {
+        // Older/journal-replayed entries may carry only a bucket: that is a
+        // straight-to-bucket staging.
+        if (target || bucket) kind = "bucket";
+        else return fail("Staged entry " + id + " needs a kind (keep, next, reject, or bucket).");
+    }
+    if (!STAGED_KINDS.includes(kind as SorterStagedKind)) {
+        return fail("Staged entry " + id + " has an unknown kind: " + kind + ".");
+    }
+    const cleanKind = kind as SorterStagedKind;
+    if (cleanKind === "bucket" && !(target || bucket)) {
+        return fail("Staged entry " + id + " (kind bucket) needs a target bucket.");
+    }
+    return {
+        id,
+        label: typeof raw.label === "string" && raw.label ? raw.label : id,
+        kind: cleanKind,
+        bucket: bucket || target || "",
+        target: cleanKind === "bucket" ? (target || bucket) : null,
+        before: typeof raw.before === "string" ? raw.before : "",
+    };
+}
+
+/** Tolerant normalization for staged lists returned by the slot (drops garbled rows). */
+export function normalizeStagedEntries(raw: unknown): SorterStagedEntry[] {
+    if (!Array.isArray(raw)) return [];
+    const out: SorterStagedEntry[] = [];
+    for (const entry of raw) {
+        const clean = parseStagedEntry(entry, false);
+        if (clean) out.push(clean);
+    }
+    return out;
+}
+
+/** Strict validation for staged lists we send back to a stage route. */
+export function validateStagedEntries(entries: unknown): SorterStagedEntry[] {
+    if (!Array.isArray(entries)) throw new Error("Staged entries must be an array.");
+    return entries.map((entry) => parseStagedEntry(entry, true) as SorterStagedEntry);
+}
+
+/**
+ * Group staged entries into commit answers — one batch row per destination,
+ * exactly like the slot review page's `answers()`: keep → `answer:true`,
+ * next → `answer:false`, reject → the reject bucket, bucket → `bucket`.
+ */
+export function groupStagedAnswers(staged: SorterStagedEntry[], rejectBucket = ""): SorterReviewAnswer[] {
+    const clean = validateStagedEntries(staged);
+    const groups = new Map<string, { kind: SorterStagedKind; target: string | null; keys: string[] }>();
+    for (const entry of clean) {
+        const groupKey = entry.kind + ":" + (entry.target || "");
+        let group = groups.get(groupKey);
+        if (!group) {
+            group = { kind: entry.kind, target: entry.target, keys: [] };
+            groups.set(groupKey, group);
+        }
+        group.keys.push(entry.id);
+    }
+    const answers: SorterReviewAnswer[] = [];
+    for (const group of groups.values()) {
+        if (group.kind === "keep") answers.push({ keys: group.keys, answer: true });
+        else if (group.kind === "next") answers.push({ keys: group.keys, answer: false });
+        else if (group.kind === "reject") answers.push({ keys: group.keys, bucket: rejectBucket.trim() || "_rejected" });
+        else answers.push({ keys: group.keys, bucket: group.target || "" });
+    }
+    return validateReviewAnswers(answers);
+}
+
+async function postSorterJson(
+    root: string, route: string, bodyValue: Record<string, unknown>,
+    token: string, fetchImpl: SorterFetch, timeoutMs: number,
+): Promise<any> {
+    const response = await fetchWithTimeout(fetchImpl, root + route, {
+        method: "POST",
+        headers: Object.assign({ "Content-Type": "application/json" }, headers(token)),
+        body: JSON.stringify(bodyValue),
+    }, timeoutMs);
+    if (!response.ok) throw await responseError(response);
+    try { return await response.json(); } catch (_) { throw new Error("Sorter slot returned an invalid response for " + route + "."); }
+}
+
+function validateSingleLinePath(value: unknown, label: string): string {
+    if (typeof value !== "string" || !value.trim()) throw new Error("Enter the " + label + " (a path on the operator host).");
+    if (/[\u0000-\u001f\u007f]/.test(value)) throw new Error("The " + label + " must be a single line without control characters.");
+    return value.trim();
+}
+
+function optionalSingleLinePath(value: unknown, label: string): string | undefined {
+    if (value == null || value === "") return undefined;
+    return validateSingleLinePath(value, label);
+}
+
+function numberOrZero(value: unknown): number {
+    return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function stringList(value: unknown): string[] {
+    return Array.isArray(value) ? value.filter((entry: any) => typeof entry === "string" && entry) : [];
+}
+
+function journalList(value: unknown): unknown[] {
+    return Array.isArray(value) ? value : [];
+}
+
+// ---------------------------------------------------------------------------
+// GET /api/rules + GET /api/models (§3.4) — the taxonomy in force and the
+// model endpoint the slot was started with. Use rules to render pickers and
+// taxonomy chips instead of hard-coding bucket names in the extension.
+// ---------------------------------------------------------------------------
+
+export interface SorterRulesSpec {
+    buckets: RulesSpecBucket[];
+    defaultBucket: string;
+    mode: string;
+}
+
+export interface SorterRules {
+    mihon: SorterRulesSpec;
+    media: SorterRulesSpec;
+}
+
+function normalizeRulesSpec(raw: any): SorterRulesSpec {
+    const spec = raw && typeof raw === "object" ? raw : {};
+    const buckets: RulesSpecBucket[] = [];
+    if (Array.isArray(spec.buckets)) {
+        for (const entry of spec.buckets) {
+            if (!entry || typeof entry !== "object" || typeof entry.name !== "string" || !entry.name) continue;
+            buckets.push({
+                name: entry.name,
+                description: typeof entry.description === "string" ? entry.description : "",
+                priority: numberOrZero(entry.priority),
+                explicitTags: stringList(entry.tags),
+                anyTerms: flattenRuleTerms(entry.any),
+                allTerms: flattenRuleTerms(entry.all),
+            });
+        }
+    }
+    return {
+        buckets,
+        defaultBucket: typeof spec.default_bucket === "string" ? spec.default_bucket : "",
+        mode: typeof spec.mode === "string" ? spec.mode : "",
+    };
+}
+
+/** `GET /api/rules` — both rulesets in force (Mihon + media). */
+export async function fetchSorterRules(
+    base: string, token = "", fetchImpl: SorterFetch = fetch, timeoutMs: number = SORTER_PROBE_TIMEOUT_MS,
+): Promise<SorterRules> {
+    const root = normalizeSorterUrl(base);
+    if (!root) throw new Error("Save a Sorter URL first.");
+    const response = await fetchWithTimeout(fetchImpl, root + "/api/rules", { method: "GET", headers: headers(token) }, timeoutMs);
+    if (!response.ok) throw await responseError(response);
+    let data: any;
+    try { data = await response.json(); } catch (_) { throw new Error("Sorter slot returned an invalid rules response."); }
+    if (!data || typeof data !== "object") throw new Error("Sorter slot returned an invalid rules response.");
+    return {
+        mihon: normalizeRulesSpec(data.mihon),
+        media: normalizeRulesSpec(data.media),
+    };
+}
+
+export interface SorterModels {
+    endpoint: string;
+    model: string;
+    vision: boolean;
+}
+
+/** `GET /api/models` — the endpoint/model the slot was started with. */
+export async function fetchSorterModels(
+    base: string, token = "", fetchImpl: SorterFetch = fetch, timeoutMs: number = SORTER_PROBE_TIMEOUT_MS,
+): Promise<SorterModels> {
+    const root = normalizeSorterUrl(base);
+    if (!root) throw new Error("Save a Sorter URL first.");
+    const response = await fetchWithTimeout(fetchImpl, root + "/api/models", { method: "GET", headers: headers(token) }, timeoutMs);
+    if (!response.ok) throw await responseError(response);
+    let data: any;
+    try { data = await response.json(); } catch (_) { throw new Error("Sorter slot returned an invalid models response."); }
+    if (!data || typeof data !== "object") throw new Error("Sorter slot returned an invalid models response.");
+    return {
+        endpoint: typeof data.endpoint === "string" ? data.endpoint : "",
+        model: typeof data.model === "string" ? data.model : "",
+        vision: data.vision === true,
+    };
+}
+
+/**
+ * `POST /api/review/stage` — persist the Mihon staged list server-side
+ * (keyed by the sorted backup's `X-Sorter-Job` digest) so the pane survives
+ * a reload. Requires the job header from the sort that produced the backup
+ * (or a slot started with `--session-dir`).
+ */
+export async function stageSorterReview(
+    base: string, job: string, staged: SorterStagedEntry[],
+    token = "", fetchImpl: SorterFetch = fetch, timeoutMs: number = SORTER_TIMEOUT_MS,
+): Promise<{ job: string; staged: number; saved: boolean; journal: unknown[] }> {
+    const root = normalizeSorterUrl(base);
+    if (!root) throw new Error("Save a Sorter URL first.");
+    const cleanJob = typeof job === "string" ? job.trim() : "";
+    if (!cleanJob) throw new Error("Staging a Mihon review needs the sort job id (X-Sorter-Job from the Sort backup response).");
+    const clean = validateStagedEntries(staged);
+    const data = await postSorterJson(root, "/api/review/stage", { job: cleanJob, staged: clean }, token, fetchImpl, timeoutMs);
+    if (!data || typeof data !== "object") throw new Error("Sorter slot returned an invalid stage response.");
+    return {
+        job: typeof data.job === "string" ? data.job : cleanJob,
+        staged: numberOrZero(data.staged),
+        saved: data.saved === true,
+        journal: journalList(data.journal),
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Media folder review (/api/media/*, §4c) — pictures in
+// `<out>/<bucket>/_ambiguous/`, destinations are buckets. Gated server-side
+// by `--media-root`; the extension only sends the operator-host folder path
+// as JSON and never touches files itself. Folder *sorting* over HTTP stays
+// refused by design (`media_folder_sort: false`); this reviews/sorts the
+// output of an operator-host `sorter.py media` run.
+// ---------------------------------------------------------------------------
+
+export interface SorterMediaItem {
+    path: string;
+    name: string;
+    bucket: string;
+    question: string;
+    evidence: string;
+    confidence: number | null;
+    candidates: Array<{ bucket: string; p: number; why: string }>;
+    default: { bucket: string; p: number; keep: boolean } | null;
+    model: string;
+    passes: number;
+}
+
+export interface SorterMediaQueue {
+    root: string;
+    pending: number;
+    buckets: string[];
+    rejectBucket: string;
+    items: SorterMediaItem[];
+    /** Server-persisted staged list, or null when the slot sent none. */
+    staged: SorterStagedEntry[] | null;
+    resumed: boolean;
+    committed: number;
+    session: string;
+    journal: unknown[];
+    journalPath: string;
+}
+
+function normalizeMediaItem(raw: any): SorterMediaItem | null {
+    if (!raw || typeof raw !== "object") return null;
+    const path = typeof raw.path === "string" && raw.path ? raw.path : "";
+    const name = typeof raw.name === "string" && raw.name ? raw.name : (path ? path.split(/[\\/]/).pop() || path : "");
+    if (!path && !name) return null;
+    return {
+        path,
+        name,
+        bucket: typeof raw.bucket === "string" ? raw.bucket : "",
+        question: typeof raw.question === "string" ? raw.question : "",
+        evidence: typeof raw.evidence === "string" ? raw.evidence : "",
+        confidence: typeof raw.confidence === "number" && Number.isFinite(raw.confidence) ? raw.confidence : null,
+        candidates: Array.isArray(raw.candidates)
+            ? raw.candidates.filter((c: any) => c && typeof c.bucket === "string").map((c: any) => ({
+                bucket: c.bucket,
+                p: typeof c.p === "number" && Number.isFinite(c.p) ? c.p : 0,
+                why: typeof c.why === "string" ? c.why : "",
+            }))
+            : [],
+        default: raw.default && typeof raw.default === "object" && typeof raw.default.bucket === "string"
+            ? {
+                bucket: raw.default.bucket,
+                p: typeof raw.default.p === "number" && Number.isFinite(raw.default.p) ? raw.default.p : 0,
+                keep: raw.default.keep === true,
+            }
+            : null,
+        model: typeof raw.model === "string" ? raw.model : "",
+        passes: numberOrZero(raw.passes),
+    };
+}
+
+function mediaItems(raw: unknown): SorterMediaItem[] {
+    if (!Array.isArray(raw)) return [];
+    return raw.map(normalizeMediaItem).filter((item): item is SorterMediaItem => item !== null);
+}
+
+/** `POST /api/media/queue` — pending pictures for the two-pane review (no model call). */
+export async function fetchMediaQueue(
+    base: string, options: { out: string; rules?: string },
+    token = "", fetchImpl: SorterFetch = fetch, timeoutMs: number = SORTER_TIMEOUT_MS,
+): Promise<SorterMediaQueue> {
+    const root = normalizeSorterUrl(base);
+    if (!root) throw new Error("Save a Sorter URL first.");
+    const out = validateSingleLinePath(options && options.out, "sorted folder");
+    const rules = optionalSingleLinePath(options && options.rules, "rules path");
+    const body: Record<string, unknown> = { out };
+    if (rules) body.rules = rules;
+    const data = await postSorterJson(root, "/api/media/queue", body, token, fetchImpl, timeoutMs);
+    if (!data || !Array.isArray(data.items)) throw new Error("Sorter slot returned an invalid media queue response.");
+    return {
+        root: typeof data.root === "string" ? data.root : out,
+        pending: numberOrZero(data.pending),
+        buckets: stringList(data.buckets),
+        rejectBucket: typeof data.reject_bucket === "string" ? data.reject_bucket : "_rejected",
+        items: mediaItems(data.items),
+        staged: Array.isArray(data.staged) ? normalizeStagedEntries(data.staged) : null,
+        resumed: data.resumed === true,
+        committed: numberOrZero(data.committed),
+        session: typeof data.session === "string" ? data.session : "",
+        journal: journalList(data.journal),
+        journalPath: typeof data.journal_path === "string" ? data.journal_path : "",
+    };
+}
+
+/** `POST /api/media/stage` — persist the media staged list in the folder's session. */
+export async function stageMediaReview(
+    base: string, out: string, staged: SorterStagedEntry[],
+    token = "", fetchImpl: SorterFetch = fetch, timeoutMs: number = SORTER_TIMEOUT_MS,
+): Promise<{ staged: number; review: string; journal: unknown[] }> {
+    const root = normalizeSorterUrl(base);
+    if (!root) throw new Error("Save a Sorter URL first.");
+    const cleanOut = validateSingleLinePath(out, "sorted folder");
+    const clean = validateStagedEntries(staged);
+    const data = await postSorterJson(root, "/api/media/stage", { out: cleanOut, staged: clean }, token, fetchImpl, timeoutMs);
+    if (!data || typeof data !== "object") throw new Error("Sorter slot returned an invalid media stage response.");
+    return {
+        staged: numberOrZero(data.staged),
+        review: typeof data.review === "string" ? data.review : "",
+        journal: journalList(data.journal),
+    };
+}
+
+export type SorterMediaOnReject = "next" | "ask" | "reject";
+
+export interface SorterMediaCommitStats {
+    asked: number;
+    kept: number;
+    moved: number;
+    rejected: number;
+    skipped: number;
+    unasked: number | null;
+    remaining: number;
+    staged: number;
+    session: string;
+    journal: unknown[];
+}
+
+/**
+ * `POST /api/media/review` — commit staged answers (moves happen on the
+ * operator host inside the `--media-root` allow-list). `dryRun` reports what
+ * would move without moving. The commit resolves "next bucket" with the same
+ * ruleset the queue used when `rules` is passed.
+ */
+export async function submitMediaReview(
+    base: string,
+    options: { out: string; answers: SorterReviewAnswer[]; onReject?: SorterMediaOnReject | string; dryRun?: boolean; rules?: string; rejectBucket?: string },
+    token = "", fetchImpl: SorterFetch = fetch, timeoutMs: number = SORTER_TIMEOUT_MS,
+): Promise<SorterMediaCommitStats> {
+    const root = normalizeSorterUrl(base);
+    if (!root) throw new Error("Save a Sorter URL first.");
+    const out = validateSingleLinePath(options && options.out, "sorted folder");
+    const answers = validateReviewAnswers(options && options.answers);
+    const onReject = String((options && options.onReject) || "next").toLowerCase();
+    if (onReject !== "next" && onReject !== "ask" && onReject !== "reject") {
+        throw new Error("on_reject must be next, ask, or reject.");
+    }
+    const body: Record<string, unknown> = { out, answers, on_reject: onReject, dry_run: options.dryRun === true };
+    const rules = optionalSingleLinePath(options.rules, "rules path");
+    if (rules) body.rules = rules;
+    if (options.rejectBucket && options.rejectBucket.trim()) body.reject_bucket = options.rejectBucket.trim();
+    const data = await postSorterJson(root, "/api/media/review", body, token, fetchImpl, timeoutMs);
+    if (!data || typeof data !== "object") throw new Error("Sorter slot returned an invalid media review response.");
+    return {
+        asked: numberOrZero(data.asked),
+        kept: numberOrZero(data.kept),
+        moved: numberOrZero(data.moved),
+        rejected: numberOrZero(data.rejected),
+        skipped: numberOrZero(data.skipped),
+        unasked: typeof data.unasked === "number" && Number.isFinite(data.unasked) ? data.unasked : null,
+        remaining: numberOrZero(data.remaining),
+        staged: numberOrZero(data.staged),
+        session: typeof data.session === "string" ? data.session : "",
+        journal: journalList(data.journal),
+    };
+}
+
+/**
+ * `POST /api/media/recheck` — ask the model again about still-pending
+ * pictures (selected paths, or the first `limit` when omitted). Never moves
+ * anything; refreshes the reading, candidates and model name.
+ */
+export async function recheckMedia(
+    base: string, options: { out: string; paths?: string[]; limit?: number; rules?: string },
+    token = "", fetchImpl: SorterFetch = fetch, timeoutMs: number = SORTER_TIMEOUT_MS,
+): Promise<{ asked: number; updated: number; failed: number; model: string; remaining: number; items: SorterMediaItem[]; staged: SorterStagedEntry[] | null; journal: unknown[] }> {
+    const root = normalizeSorterUrl(base);
+    if (!root) throw new Error("Save a Sorter URL first.");
+    const out = validateSingleLinePath(options && options.out, "sorted folder");
+    const body: Record<string, unknown> = { out };
+    if (options.paths != null) {
+        if (!Array.isArray(options.paths) || !options.paths.every((p) => typeof p === "string" && p)) {
+            throw new Error("Recheck paths must be non-empty strings.");
+        }
+        body.paths = options.paths.slice();
+    }
+    if (options.limit != null) {
+        if (!Number.isInteger(options.limit) || options.limit <= 0) throw new Error("Recheck limit must be a positive whole number.");
+        body.limit = options.limit;
+    }
+    const rules = optionalSingleLinePath(options.rules, "rules path");
+    if (rules) body.rules = rules;
+    const data = await postSorterJson(root, "/api/media/recheck", body, token, fetchImpl, timeoutMs);
+    if (!data || typeof data !== "object") throw new Error("Sorter slot returned an invalid media recheck response.");
+    return {
+        asked: numberOrZero(data.asked),
+        updated: numberOrZero(data.updated),
+        failed: numberOrZero(data.failed),
+        model: typeof data.model === "string" ? data.model : "",
+        remaining: numberOrZero(data.remaining),
+        items: mediaItems(data.items),
+        staged: Array.isArray(data.staged) ? normalizeStagedEntries(data.staged) : null,
+        journal: journalList(data.journal),
     };
 }

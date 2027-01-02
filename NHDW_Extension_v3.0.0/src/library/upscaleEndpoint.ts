@@ -228,3 +228,190 @@ export async function upscaleImage(
         model: response.headers.get("X-Manga-Upscale-Model"),
     };
 }
+
+// ---------------------------------------------------------------------------
+// Catalog + dry-run plan (§4 of NHDW_WIRING.md): `GET /api/models`,
+// `GET /api/drive/info`, and `POST /api/build` (JSON plan → command lines,
+// `executed: false`, never runs anything). The build route is display-only
+// evidence for the operator; the multipart upscale above is the only call
+// that processes an image, and callers still can never send command text or
+// backend paths (the slot rejects those keys outright).
+// ---------------------------------------------------------------------------
+
+export interface UpscaleModelDetail {
+    value: string;
+    label: string;
+    content: string;
+    pros: string;
+    cons: string;
+    downloadUrl: string | null;
+}
+
+export interface UpscaleModels {
+    models: UpscaleModelDetail[];
+    recommendations: Record<string, string[]>;
+}
+
+/** `GET /api/models` — still-image model catalog + per-content recommendations. */
+export async function fetchUpscaleModels(
+    base: string, token = "", fetchImpl: UpscaleFetch = fetch, timeoutMs: number = UPSCALE_PROBE_TIMEOUT_MS,
+): Promise<UpscaleModels> {
+    const root = normalizeUpscaleUrl(base);
+    if (!root) throw new Error("Save an Upscale URL first.");
+    const response = await fetchWithTimeout(fetchImpl, root + "/api/models", { method: "GET", headers: headers(token) }, timeoutMs);
+    if (!response.ok) throw await responseError(response);
+    let data: any;
+    try { data = await response.json(); } catch (_) { throw new Error("Upscale slot returned an invalid models response."); }
+    if (!data || !Array.isArray(data.models)) throw new Error("Upscale slot returned an invalid models response.");
+    const recommendations: Record<string, string[]> = {};
+    if (data.recommendations && typeof data.recommendations === "object" && !Array.isArray(data.recommendations)) {
+        for (const [content, models] of Object.entries(data.recommendations)) {
+            if (Array.isArray(models)) recommendations[content] = models.filter((m: any) => typeof m === "string");
+        }
+    }
+    return {
+        models: data.models.filter((m: any) => m && typeof m.value === "string" && m.value).map((m: any) => ({
+            value: m.value,
+            label: typeof m.label === "string" && m.label ? m.label : m.value,
+            content: typeof m.content === "string" ? m.content : "",
+            pros: typeof m.pros === "string" ? m.pros : "",
+            cons: typeof m.cons === "string" ? m.cons : "",
+            downloadUrl: typeof m.download_url === "string" && m.download_url ? m.download_url : null,
+        })),
+        recommendations,
+    };
+}
+
+export interface UpscaleDriveInfo extends UpscaleHealth {
+    driveThru: boolean;
+    learnedModelsRunnable: boolean;
+    stillImageUpscale: boolean;
+    stripSlicing: boolean;
+    uploadDownload: boolean;
+    dryRunBuild: boolean;
+}
+
+/**
+ * `GET /api/drive/info` — health + presets + `drive_thru: true` in one
+ * payload: what this slot can actually do right now (learned backend
+ * configured or lanczos-only, FFmpeg present, upload cap).
+ */
+export async function fetchUpscaleDriveInfo(
+    base: string, token = "", fetchImpl: UpscaleFetch = fetch, timeoutMs: number = UPSCALE_PROBE_TIMEOUT_MS,
+): Promise<UpscaleDriveInfo> {
+    const root = normalizeUpscaleUrl(base);
+    if (!root) throw new Error("Save an Upscale URL first.");
+    const response = await fetchWithTimeout(fetchImpl, root + "/api/drive/info", { method: "GET", headers: headers(token) }, timeoutMs);
+    if (!response.ok) throw await responseError(response);
+    let data: any;
+    try { data = await response.json(); } catch (_) { throw new Error("Upscale slot returned an invalid drive info response."); }
+    if (!data || data.result !== "MangaPictureUpscale" || data.slot !== "manga-picture-upscale") {
+        throw new Error("This endpoint is not a compatible Manga Upscale slot.");
+    }
+    const caps = data.capabilities && typeof data.capabilities === "object" ? data.capabilities : {};
+    return {
+        version: typeof data.version === "string" ? data.version : "",
+        slot: "manga-picture-upscale",
+        ffmpegAvailable: data.ffmpeg_available === true,
+        learnedBackendConfigured: data.learned_backend_configured === true,
+        modelsBundled: data.models_bundled === true,
+        contentTypes: Array.isArray(data.content_types) ? data.content_types.filter((v: any) => typeof v === "string") : [],
+        imageFormats: Array.isArray(data.image_formats) ? data.image_formats.filter((v: any) => typeof v === "string") : [],
+        maxUploadBytes: typeof data.max_upload_bytes === "number" && Number.isFinite(data.max_upload_bytes) ? data.max_upload_bytes : 0,
+        driveThru: data.drive_thru === true,
+        learnedModelsRunnable: data.learned_models_runnable === true,
+        stillImageUpscale: caps.still_image_upscale === true,
+        stripSlicing: caps.strip_slicing === true,
+        uploadDownload: caps.upload_download === true,
+        dryRunBuild: caps.dry_run_build === true,
+    };
+}
+
+export interface UpscaleBuildRequest {
+    /** Operator-host source path (display only — the slot reads no file). */
+    input: string;
+    /** Operator-host output path (display only). */
+    output: string;
+    options?: UpscaleOptions;
+    /** Required by the slot when stripHeight is set (build-only requests read no file). */
+    inputHeight?: number;
+}
+
+export interface UpscaleBuildResult {
+    commands: string[][];
+    commandLines: string[];
+    output: string;
+    scaleFactor: number | null;
+    warnings: string[];
+    executed: boolean;
+    findings: Array<{ level: string; code: string; message: string }>;
+}
+
+function validateBuildPath(value: unknown, label: string): string {
+    if (typeof value !== "string" || !value.trim()) throw new Error("Enter an " + label + " path for the dry-run build (a path on the operator host).");
+    if (/[\u0000-\u001f\u007f]/.test(value)) throw new Error("The " + label + " path must be a single line without control characters.");
+    return value.trim();
+}
+
+/**
+ * `POST /api/build` — dry-run: JSON plan in, command lines out, nothing
+ * executed (`executed: false` is asserted when the slot reports it
+ * honestly; a missing/false-wrong flag is surfaced by the caller). Options
+ * go through the same allowlist as the upload path; `inputHeight` is only
+ * sent when provided (the slot requires it alongside `stripHeight`).
+ */
+export async function buildUpscalePlan(
+    base: string, request: UpscaleBuildRequest,
+    token = "", fetchImpl: UpscaleFetch = fetch, timeoutMs: number = UPSCALE_PROBE_TIMEOUT_MS,
+): Promise<UpscaleBuildResult> {
+    const root = normalizeUpscaleUrl(base);
+    if (!root) throw new Error("Save an Upscale URL first.");
+    if (!request || typeof request !== "object") throw new Error("Enter an input and output path for the dry-run build.");
+    const input = validateBuildPath(request.input, "input");
+    const output = validateBuildPath(request.output, "output");
+    const clean = validateUpscaleOptions(request.options || {});
+    const plan: Record<string, unknown> = {
+        content_type: clean.contentType,
+        scale: clean.scale,
+        format: clean.format,
+        upscale_model: clean.upscaleModel,
+    };
+    if (clean.stripHeight != null) {
+        if (request.inputHeight == null) {
+            throw new Error("Strip height needs the source image height (input height) for a dry-run build — the slot reads no file to measure it.");
+        }
+        if (!Number.isInteger(request.inputHeight) || request.inputHeight <= 0) {
+            throw new Error("Input height must be a positive whole number.");
+        }
+        plan.strip_height = clean.stripHeight;
+        plan.input_height = request.inputHeight;
+    }
+    if (clean.overlap != null) plan.overlap = clean.overlap;
+    if (clean.imageQuality != null) plan.image_quality = clean.imageQuality;
+    const response = await fetchWithTimeout(fetchImpl, root + "/api/build", {
+        method: "POST",
+        headers: Object.assign({ "Content-Type": "application/json" }, headers(token)),
+        body: JSON.stringify({ plan, input, output }),
+    }, timeoutMs);
+    if (!response.ok) throw await responseError(response);
+    let data: any;
+    try { data = await response.json(); } catch (_) { throw new Error("Upscale slot returned an invalid build response."); }
+    if (!data || !Array.isArray(data.command_lines)) throw new Error("Upscale slot returned an invalid build response (no command lines).");
+    return {
+        commands: Array.isArray(data.commands)
+            ? data.commands.filter((c: any) => Array.isArray(c)).map((c: any[]) => c.filter((a) => typeof a === "string"))
+            : [],
+        commandLines: data.command_lines.filter((line: any) => typeof line === "string"),
+        output: typeof data.output === "string" ? data.output : output,
+        scaleFactor: typeof data.scale_factor === "number" && Number.isFinite(data.scale_factor) ? data.scale_factor : null,
+        warnings: Array.isArray(data.warnings) ? data.warnings.filter((w: any) => typeof w === "string") : [],
+        executed: data.executed === true,
+        findings: Array.isArray(data.findings)
+            ? data.findings.filter((f: any) => f && typeof f.message === "string").map((f: any) => ({
+                level: typeof f.level === "string" ? f.level : "info",
+                code: typeof f.code === "string" ? f.code : "",
+                message: f.message,
+            }))
+            : [],
+    };
+}
