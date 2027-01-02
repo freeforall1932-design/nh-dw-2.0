@@ -28,7 +28,7 @@ everything lives now. Older handoffs/backlogs are preserved under
   (models/drive-info/build dry-run), media review two-pane UI, full Mihon
   trade-window with server+local staging persistence, taxonomy chips in
   Browse (empty until the slot's rules load; chips, never match conditions).
-  Then on the worklist, in order: Librarian amendments R1/R2/R5 (landed 2027-01-02) → Phase 8
+  Then on the worklist, in order: Librarian amendments R1/R2/R4/R5 (landed 2027-01-02) → Phase 8
   `.pack` writer → Phases 9–10 Chat/Task → operator-side Phase 0/P0/P1
   live runs. `.pack` semantics owner-specified 2027-01-02: optional
   feature, start/count sliders 1–1000 clamped to the title's length

@@ -122,9 +122,9 @@ first) · **later** (large, sequenced) · **operator** (verification, not code).
    JSON). Amendments landed 2027-01-02 in `LIBRARIAN_AND_MULTIROOT_PLAN.md` (§§1.1/1.2/1.4/5.2): **R1** core
    CORS is `--cors-origin` allowlist (not reflect-any-origin — §1.2 is stale),
    **R2** canonical sidecar is `visual-tags/<site>.jsonl` (not `captions/`),
-   **R4** (still owed) paste parser must match the notebook's actual `KCPP_ENDPOINT_JSON`
+   **R4** paste parser matched to the notebook's actual `KCPP_ENDPOINT_JSON`
    print (incl. masked `api_key`), **R5** model menu/default pointer to
-   koboldcpp `NHDW_HANDOFF.md` §1 (Gemma text is superseded). R1/R2/R5 closed 2027-01-02; R4 remains open. Public-tunnel
+   koboldcpp `NHDW_HANDOFF.md` §1 (Gemma text is superseded). R1/R2/R4/R5 closed 2027-01-02 (R4: §1.2 parser rules — printed `api_key` always masked, real token only in `koboldcpp_endpoint.json`). Public-tunnel
    Chat additionally waits on K2 core `--cors-origin` (landed) + the slot
    Phase D default flips.
 10. **Phase 7 remainder / Phase 8 / 11 / 12b** (existing nh-dw plan §6–7):
