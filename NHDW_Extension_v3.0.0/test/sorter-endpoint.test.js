@@ -5,7 +5,7 @@
 const assert = require('assert');
 const {
     normalizeSorterUrl, probeSorter, classifyImage, sortMihonBackup,
-    fetchReviewQueue, submitReviewAnswers, validateReviewAnswers,
+    fetchReviewQueue, submitReviewAnswers, validateReviewAnswers, fetchSorterDoctor,
 } = require('../build/test/library/sorterEndpoint.js');
 
 function jsonResponse(body, status = 200) {
@@ -184,6 +184,35 @@ describe('sorterEndpoint', () => {
 
     it('sorter calls time out against a server that never answers', async () => {
         await assert.rejects(classifyImage('https://sorter.example', new Blob(['i']), {}, '', hangingFetch, 25), /timed out/);
+    });
+
+    it('fetchSorterDoctor normalizes checks and keeps all four statuses distinct', async () => {
+        const fetchImpl = async (url, init) => {
+            assert.strictEqual(url, 'https://sorter.example/api/doctor');
+            assert.strictEqual(init.headers['X-Library-Sorter-Token'], 'secret');
+            return jsonResponse({
+                ok: false, kind: 'media', failures: 1, warnings: 1, checked_at: '2026-12-27T10:00:00+00:00',
+                next: 'python3 sorter.py media --limit 5 --dry-run …', source: 'slot',
+                checks: [
+                    { name: 'endpoint', status: 'FAIL', detail: 'no endpoint configured', hint: 'pass --url http://...' },
+                    { name: 'rules', status: 'warn', detail: '2 buckets unreachable', hint: 'edit rules.json' },
+                    { name: 'python', status: 'ok', detail: '3.11', hint: '' },
+                    { name: 'input', status: 'skip', detail: '', hint: '' },
+                    { name: 'mystery', status: 'bogus', detail: 'x', hint: '' },
+                    { nope: true },
+                ],
+            });
+        };
+        const report = await fetchSorterDoctor('https://sorter.example', 'secret', fetchImpl);
+        assert.strictEqual(report.failures, 1);
+        assert.strictEqual(report.checkedAt, '2026-12-27T10:00:00+00:00');
+        assert.deepStrictEqual(report.checks.map((c) => c.status), ['FAIL', 'warn', 'ok', 'skip', 'unknown']);
+        assert.strictEqual(report.checks[0].hint, 'pass --url http://...');
+    });
+
+    it('fetchSorterDoctor rejects a misshapen response', async () => {
+        const fetchImpl = async () => jsonResponse({ ok: true });
+        await assert.rejects(fetchSorterDoctor('https://sorter.example', '', fetchImpl), /invalid doctor response/);
     });
 
     it('sorter surfaces a 502 model failure with slot words', async () => {

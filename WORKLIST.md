@@ -20,7 +20,14 @@ everything lives now. Older handoffs/backlogs are preserved under
   `manga-picture-upscale` slot server (single-image lanczos). Strip mode
   fails on ffmpeg 9.0.2 in the koboldcpp slot itself (image2 muxer pattern)
   — fix belongs there. Record: `docs/plans/UPSCALER_AND_SORTER_SLOTS_PLAN.md`.
-- Test suites: Chrome 1141 passing / 4 pending; Firefox 921 / 4.
+- KoboldCpp re-read inventory: `docs/plans/KOBOLDCPP_REMAINING_FOR_NHDW.md`.
+  Landed with it: N1 extension-origin display/Copy for slot `--cors-origin`
+  allowlists, sorter start-page link + `/api/doctor` client/UI. Still open:
+  video-enhancer 5011 (V1/V2 owner decision, handoff §8.1), sorter media
+  review + full trade-window UI, Librarian Chat/Task Phases 9–10 (+ plan
+  amendments R1/R2/R5), Phase 8 `.pack` writer, and the operator-side
+  Phase 0/P0/P1 live runs.
+- Test suites: Chrome 1143 passing / 4 pending; Firefox 921 / 4.
   Smoke, offline e2e and Firefox lint green in both trees.
 - Shared-code groundwork: `shared/src/` is the source of truth for
   shared modules; Chrome consumes the first tranche (see the

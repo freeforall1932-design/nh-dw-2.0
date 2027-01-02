@@ -177,6 +177,11 @@
         <label for="volumeKeepSelect" id="volumeKeepLabel" hidden>Drive to keep <select id="volumeKeepSelect"></select></label>
         <div class="buttons"><button id="volumeMove" type="button" class="secondary" hidden>Move unique items to selected drive</button></div>
       </div>
+      <h2 id="extensionOriginHeading">Extension origin (slot CORS allowlists)</h2>
+      <p class="hint">Slots run from the extension page (<code>chrome-extension://…</code>), so a token header triggers a CORS preflight. Current KoboldCpp launches accept an origin allowlist instead of reflecting any origin: paste this origin into the Colab <code>CorsOrigins</code> field (core launch and each slot cell) when a slot is started with <code>--cors-origin</code>. No host permissions are added for this — it is the server-side allowlist that makes the direct fetch work.</p>
+      <p class="hint"><code id="extensionOriginValue">(reading extension id…)</code></p>
+      <div class="buttons"><button id="extensionOriginCopy" type="button" class="secondary">Copy extension origin</button></div>
+      <p id="extensionOriginStatus" class="hint" role="status" aria-live="polite"></p>
       <h2 id="translatorHeading">Translator</h2>
       <p class="hint">Save the separate Translator Web UI URL or API base (the Colab link usually uses port 5002). The Librarian is a separate search-only slot (usually 5005); the KoboldCpp model is usually 5001. Configure the model and optional translation specialist inside the Translator Web UI. Use HTTPS for remote URLs, or HTTP for localhost only.</p>
       <label for="translatorUrl">Translator URL / API <input id="translatorUrl" name="translatorUrl" type="url" placeholder="Paste the Translator Web UI URL" autocomplete="off" spellcheck="false" aria-describedby="translatorHint translatorStatus"></label>
@@ -242,6 +247,8 @@
       <div class="buttons">
         <button id="sorterSave" type="button">Save settings</button>
         <button id="sorterTest" type="button" class="secondary">Test connection</button>
+        <button id="sorterStartOpen" type="button" class="secondary">Open sorter start page</button>
+        <button id="sorterDoctorRun" type="button" class="secondary" disabled>Run slot doctor checks</button>
         <button id="sorterClear" type="button" class="secondary">Clear</button>
       </div>
       <p id="sorterSettingsStatus" class="hint" role="status" aria-live="polite">No Sorter URL saved.</p>

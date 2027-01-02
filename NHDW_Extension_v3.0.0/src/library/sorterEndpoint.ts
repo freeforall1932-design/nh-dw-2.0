@@ -119,6 +119,57 @@ export async function probeSorter(base: string, token = "", fetchImpl: SorterFet
     };
 }
 
+export type SorterDoctorStatus = "ok" | "warn" | "FAIL" | "skip" | "unknown";
+
+export interface SorterDoctorCheck {
+    name: string;
+    status: SorterDoctorStatus;
+    detail: string;
+    hint: string;
+}
+
+export interface SorterDoctorReport {
+    ok: boolean;
+    failures: number;
+    warnings: number;
+    checks: SorterDoctorCheck[];
+    next: string;
+    checkedAt: string;
+    source: string;
+}
+
+/**
+ * `GET /api/doctor` — the slot's pre-flight (`sorter.py doctor` as JSON,
+ * cached 30s server-side; do not poll faster than that). `skip` means
+ * "not asked", not "fine" — render all four statuses distinctly.
+ */
+export async function fetchSorterDoctor(
+    base: string, token = "", fetchImpl: SorterFetch = fetch, timeoutMs: number = SORTER_PROBE_TIMEOUT_MS,
+): Promise<SorterDoctorReport> {
+    const root = normalizeSorterUrl(base);
+    if (!root) throw new Error("Save a Sorter URL first.");
+    const response = await fetchWithTimeout(fetchImpl, root + "/api/doctor", { method: "GET", headers: headers(token) }, timeoutMs);
+    if (!response.ok) throw await responseError(response);
+    let data: any;
+    try { data = await response.json(); } catch (_) { throw new Error("Sorter slot returned an invalid doctor response."); }
+    if (!data || !Array.isArray(data.checks)) throw new Error("Sorter slot returned an invalid doctor response.");
+    const statuses: SorterDoctorStatus[] = ["ok", "warn", "FAIL", "skip"];
+    return {
+        ok: data.ok === true,
+        failures: typeof data.failures === "number" && Number.isFinite(data.failures) ? data.failures : 0,
+        warnings: typeof data.warnings === "number" && Number.isFinite(data.warnings) ? data.warnings : 0,
+        checks: data.checks.filter((check: any) => check && typeof check.name === "string").map((check: any) => ({
+            name: check.name,
+            status: statuses.includes(check.status) ? check.status : "unknown",
+            detail: typeof check.detail === "string" ? check.detail : "",
+            hint: typeof check.hint === "string" ? check.hint : "",
+        })),
+        next: typeof data.next === "string" ? data.next : "",
+        checkedAt: typeof data.checked_at === "string" ? data.checked_at : "",
+        source: typeof data.source === "string" ? data.source : "",
+    };
+}
+
 export interface SorterClassifyResult {
     bucket: string;
     source: string;

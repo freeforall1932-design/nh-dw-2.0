@@ -53,7 +53,7 @@ import { downloadTranslationFile, getTranslationStatus, isTerminalTranslation, s
 import { fetchLibrarianThumbnail, librarianThumbKey, LibrarianItem, searchLibrarian } from "./librarianEndpoint";
 import { normalizeRedrawUrl, probeRedraw, redrawImage, REDRAW_URL_STORAGE, REDRAW_TOKEN_STORAGE, REDRAW_TOKEN_URL_STORAGE } from "./redrawEndpoint";
 import { normalizeUpscaleUrl, probeUpscale, upscaleImage, UPSCALE_URL_STORAGE, UPSCALE_TOKEN_STORAGE, UPSCALE_TOKEN_URL_STORAGE, UpscaleOptions } from "./upscaleEndpoint";
-import { classifyImage, fetchReviewQueue, normalizeSorterUrl, probeSorter, sortMihonBackup, submitReviewAnswers, SORTER_URL_STORAGE, SORTER_TOKEN_STORAGE, SORTER_TOKEN_URL_STORAGE, SorterHealth, SorterReviewAnswer, SorterReviewQueue } from "./sorterEndpoint";
+import { classifyImage, fetchReviewQueue, fetchSorterDoctor, normalizeSorterUrl, probeSorter, sortMihonBackup, submitReviewAnswers, SORTER_URL_STORAGE, SORTER_TOKEN_STORAGE, SORTER_TOKEN_URL_STORAGE, SorterHealth, SorterReviewAnswer, SorterReviewQueue } from "./sorterEndpoint";
 import { chooseVolume, dataRootSupported, forgetVolume, regrantVolume, rememberVolumeObservations, renameVolume, setPrimaryVolume, volumeStates, VolumeState } from "./volumeManager";
 import { cleanDuplicates, DuplicateGroup, moveUniqueAsset, redundantCopies, scanVolumeDuplicates, VolumeAsset } from "./volumeReconcile";
 import { composeGalleryKey, toGalleryKey } from "../utils/siteKeys";
@@ -2149,6 +2149,32 @@ function wireRedraw(): void {
     updateRun();
 }
 
+// Phase C of the koboldcpp hardening handoff: show this extension's own
+// origin so it can be pasted into a slot launch's --cors-origin allowlist
+// (Colab CorsOrigins). Display/copy only — no fetches, no permissions.
+function wireExtensionOrigin(): void {
+    const valueHost = $("extensionOriginValue");
+    const status = $("extensionOriginStatus");
+    let origin = "";
+    try {
+        const id = chrome.runtime && typeof chrome.runtime.id === "string" ? chrome.runtime.id : "";
+        origin = id ? "chrome-extension://" + id : "";
+    } catch (_) { origin = ""; }
+    valueHost.textContent = origin || "(extension id unavailable here — open this extension's Details page to see its ID)";
+    $("extensionOriginCopy").addEventListener("click", () => {
+        if (!origin) { status.textContent = "No extension origin to copy in this context."; return; }
+        const done = () => { status.textContent = "Copied " + origin + " — paste it into the launch's CorsOrigins field."; };
+        try {
+            const clipboard = navigator.clipboard;
+            if (clipboard && typeof clipboard.writeText === "function") {
+                void clipboard.writeText(origin).then(done, () => { status.textContent = "Copy was refused by the browser — select the origin text and copy it manually."; });
+            } else {
+                status.textContent = "Clipboard unavailable here — select the origin text and copy it manually.";
+            }
+        } catch (_) { status.textContent = "Copy failed — select the origin text and copy it manually."; }
+    });
+}
+
 function wireUpscale(): void {
     const urlInput = $("upscaleUrl") as HTMLInputElement;
     const tokenInput = $("upscaleToken") as HTMLInputElement;
@@ -2266,6 +2292,8 @@ function wireSorter(): void {
     const classifyButton = $("sorterClassifyRun") as HTMLButtonElement;
     const reviewLoadButton = $("sorterReviewLoad") as HTMLButtonElement;
     const reviewCommitButton = $("sorterReviewCommit") as HTMLButtonElement;
+    const startOpenButton = $("sorterStartOpen") as HTMLButtonElement;
+    const doctorRunButton = $("sorterDoctorRun") as HTMLButtonElement;
     const reviewHost = $("sorterReviewHost");
     const downloadBlob = (blob: Blob, filename: string) => {
         const objectUrl = URL.createObjectURL(blob); const anchor = document.createElement("a");
@@ -2341,6 +2369,42 @@ function wireSorter(): void {
                 healthKey = ""; health = null; updateRun(); setSettings(error instanceof Error ? error.message : "Sorter connection failed.", true);
             });
         } catch (error) { setSettings(error instanceof Error ? error.message : "Enter a valid Sorter URL.", true); }
+    });
+    startOpenButton.addEventListener("click", () => {
+        let url = "";
+        try { url = normalizeSorterUrl(urlInput.value); } catch (error) { setSettings(error instanceof Error ? error.message : "Enter a valid Sorter URL.", true); return; }
+        if (!url) return;
+        // The slot serves its own navigation (doctor, review pane, docs);
+        // the extension only links. No token is put in the URL — same house
+        // rule as the Translator panel's Open button.
+        const target = url + "/start";
+        try {
+            if (chrome.tabs && typeof chrome.tabs.create === "function") {
+                chrome.tabs.create({ url: target }, () => {
+                    try { if (chrome.runtime?.lastError) setSettings("Could not open the sorter start page.", true); } catch (_) { /* optional */ }
+                });
+            } else {
+                window.open(target, "_blank", "noopener,noreferrer");
+            }
+            setSettings("Opened the sorter start page in a new tab.");
+        } catch (_) { setSettings("Could not open the sorter start page.", true); }
+    });
+    doctorRunButton.addEventListener("click", () => {
+        if (busy) return;
+        if (!gated()) { runStatus.textContent = "Test the Sorter connection successfully first (the doctor route needs the slot token)."; updateRun(); return; }
+        let url = "";
+        try { url = requireUrl(); } catch (error) { runStatus.textContent = error instanceof Error ? error.message : "Sorter URL is invalid."; return; }
+        busy = true; updateRun(); runStatus.textContent = "Running the slot's doctor checks…";
+        void fetchSorterDoctor(url, tokenInput.value.trim(), window.fetch.bind(window)).then((report) => {
+            const lines = ["Doctor: " + report.failures + " failing, " + report.warnings + " warning(s)" + (report.checkedAt ? " · checked " + report.checkedAt : "") + " (slot caches this for 30s — no need to re-run in a loop)."];
+            for (const check of report.checks) {
+                lines.push("[" + check.status + "] " + check.name + (check.detail ? " — " + check.detail : "") + (check.hint ? " (fix: " + check.hint + ")" : ""));
+            }
+            if (report.next) lines.push("Next: " + report.next);
+            resultPre.textContent = lines.join("\n");
+            runStatus.textContent = report.failures > 0 ? "Doctor found failing checks — see the hints below. Nothing was changed." : "Doctor finished with no failing checks. Note: 'skip' means not asked, not fine.";
+        }).catch((error) => { runStatus.textContent = error instanceof Error ? error.message : "Doctor checks failed."; })
+            .then(() => { busy = false; updateRun(); });
     });
     backupInput.addEventListener("change", updateRun);
     classifyInput.addEventListener("change", updateRun);
@@ -2459,6 +2523,7 @@ function wireSorter(): void {
 }
 
 function wireSettings(): void {
+    wireExtensionOrigin();
     wireRedraw();
     wireUpscale();
     wireSorter();

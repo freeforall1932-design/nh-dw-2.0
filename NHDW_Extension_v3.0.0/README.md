@@ -26,6 +26,14 @@ npm run test:smoke
 npm run test:e2e  # offline window-less harnesses against the built bundles
 ```
 
+## Extension origin for slot CORS allowlists
+
+Library → Settings shows this extension's own origin
+(`chrome-extension://<id>`) with a Copy button. Current KoboldCpp launches and
+slots accept a `--cors-origin` allowlist (Colab `CorsOrigins` fields) instead
+of reflecting any origin: paste the displayed origin there when a slot is
+started allowlisted. Display/copy only — no fetches, no new host permissions.
+
 ## Redraw slot integration
 
 The Library → Settings → Redraw panel configures the standalone Redraw slot,
@@ -74,7 +82,10 @@ review (`answer:true` keep, `answer:false` next bucket, or a named runner-up
 bucket) and download a new `reviewed.tachibk`. **Where does this belong?**
 classifies one chosen picture (gated on the slot's `classify_image`
 capability) and shows the suggested bucket as advice only. The optional token
-goes only as `X-Library-Sorter-Token`. The slot never upscales (that is the
+goes only as `X-Library-Sorter-Token`. The panel also links to the slot's own
+start page (`<url>/start` — doctor, review pane, docs; no token in the URL)
+and can run its `GET /api/doctor` pre-flight, rendering `ok`/`warn`/`FAIL`/
+`skip` distinctly. The slot never upscales (that is the
 5012 slot) and never sorts a local folder over HTTP. Server contract:
 `library-app/NHDW_WIRING.md` §3 in the koboldcpp repo. Client:
 `src/library/sorterEndpoint.ts`; tests: `test/sorter-endpoint.test.js`.
