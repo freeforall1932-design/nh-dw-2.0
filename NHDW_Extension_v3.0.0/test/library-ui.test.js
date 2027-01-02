@@ -248,7 +248,7 @@ describe("library.html UI wiring (rail navigation + Browse #showMore)", () => {
 
         assert.deepStrictEqual(visibleNames(), ["browse"]);
 
-        for (const section of ["translate", "bookmarks", "history", "queue", "settings", "browse"]) {
+        for (const section of ["sources", "translate", "bookmarks", "history", "queue", "settings", "browse"]) {
             const btn = doc.querySelector(`#rail button[data-section="${section}"]`);
             assert.ok(btn, "missing rail button for " + section);
             btn.click();
@@ -265,6 +265,24 @@ describe("library.html UI wiring (rail navigation + Browse #showMore)", () => {
             .filter((sec) => !sec.hidden)
             .map((sec) => sec.getAttribute("data-name"));
         assert.deepStrictEqual(hashVisible, ["queue"], "opening library.html#queue must reveal the Queue section");
+    });
+
+    it("resolves the Slice Builder pack range in Sources (sliders clamped to the title)", async () => {
+        const dom = await bootLibrary();
+        const doc = dom.window.document;
+        doc.querySelector('#rail button[data-section="sources"]').click();
+        assert.strictEqual(doc.querySelector('section[data-name="sources"]').hidden, false);
+        const set = (id, value) => { const el = doc.getElementById(id); el.value = value; el.dispatchEvent(new dom.window.Event("input")); };
+        set("sliceSite", "nhentai"); set("sliceId", "366224"); set("slicePageCount", "20");
+        const enabled = doc.getElementById("slicePackEnabled");
+        enabled.checked = true;
+        enabled.dispatchEvent(new dom.window.Event("change"));
+        set("sliceStartNum", "1"); set("sliceCountNum", "1000");
+        const plan = doc.getElementById("slicePlan").textContent;
+        assert.ok(plan.includes("Pages 1–20 of 20"), plan);
+        assert.ok(plan.includes("complete pack (full download)"), plan);
+        assert.ok(plan.includes("samples/nhentai/36/366224__1-3.pack"), plan);
+        dom.window.close();
     });
 
     it("hides #showMore when results fit in one window and paginates when results exceed 200", async () => {

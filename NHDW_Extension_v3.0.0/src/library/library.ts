@@ -55,6 +55,7 @@ import { normalizeRedrawUrl, probeRedraw, redrawImage, REDRAW_URL_STORAGE, REDRA
 import { buildUpscalePlan, fetchUpscaleDriveInfo, fetchUpscaleModels, normalizeUpscaleUrl, probeUpscale, upscaleImage, UPSCALE_URL_STORAGE, UPSCALE_TOKEN_STORAGE, UPSCALE_TOKEN_URL_STORAGE, UpscaleOptions } from "./upscaleEndpoint";
 import { classifyImage, fetchMediaQueue, fetchReviewQueue, fetchSorterDoctor, fetchSorterModels, fetchSorterRules, groupStagedAnswers, normalizeSorterUrl, normalizeStagedEntries, probeSorter, recheckMedia, sortMihonBackup, stageMediaReview, stageSorterReview, submitMediaReview, submitReviewAnswers, SORTER_URL_STORAGE, SORTER_TOKEN_STORAGE, SORTER_TOKEN_URL_STORAGE, SorterHealth, SorterMediaItem, SorterMediaQueue, SorterQuestion, SorterReviewQueue, SorterStagedEntry } from "./sorterEndpoint";
 import { chipsFromRulesSpec, mergeTaxonomyChips, TaxonomyChip } from "./taxonomy";
+import { buildAssetsLedgerLines, buildSlicePackFiles, planSlicePack, readSlicePackPage, SlicePackFile } from "./sliceHarvest";
 import { chooseVolume, dataRootSupported, forgetVolume, regrantVolume, rememberVolumeObservations, renameVolume, setPrimaryVolume, volumeStates, VolumeState } from "./volumeManager";
 import { cleanDuplicates, DuplicateGroup, moveUniqueAsset, redundantCopies, scanVolumeDuplicates, VolumeAsset } from "./volumeReconcile";
 import { composeGalleryKey, toGalleryKey } from "../utils/siteKeys";
@@ -1270,6 +1271,148 @@ function wireTheme(): void {
             if (area === "sync" && changes && changes.darkMode) applyDarkMode(!!changes.darkMode.newValue);
         });
     } catch (_) { /* keep the light theme when storage is unavailable */ }
+}
+
+function wireSliceBuilder(): void {
+    const siteInput = $("sliceSite") as HTMLInputElement;
+    const idInput = $("sliceId") as HTMLInputElement;
+    const titlePagesInput = $("slicePageCount") as HTMLInputElement;
+    const enabledInput = $("slicePackEnabled") as HTMLInputElement;
+    const startRange = $("sliceStart") as HTMLInputElement;
+    const startNum = $("sliceStartNum") as HTMLInputElement;
+    const countRange = $("sliceCount") as HTMLInputElement;
+    const countNum = $("sliceCountNum") as HTMLInputElement;
+    const chunkSelect = $("sliceChunkPages") as HTMLSelectElement;
+    const filesInput = $("sliceFiles") as HTMLInputElement;
+    const planHint = $("slicePlan");
+    const status = $("sliceStatus");
+    const previewImg = $("slicePreviewImg") as HTMLImageElement;
+    const downloadBlob = (blob: Blob, filename: string) => {
+        const objectUrl = URL.createObjectURL(blob); const anchor = document.createElement("a");
+        anchor.href = objectUrl; anchor.download = filename;
+        document.body.appendChild(anchor); anchor.click(); anchor.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+    };
+    let builtFiles: SlicePackFile[] = [];
+    let previewUrl = "";
+    const setStatus = (message: string, bad = false) => { status.textContent = message; status.className = bad ? "hint bad" : "hint"; };
+    const intValue = (input: HTMLInputElement): number => { const value = Number(input.value); return Number.isInteger(value) ? value : NaN; };
+    const clamped = (value: number, fallback: number): number => {
+        if (!Number.isInteger(value)) return fallback;
+        return Math.min(1000, Math.max(1, value));
+    };
+    const chunkPages = (): number => { const value = Number(chunkSelect.value); return Number.isInteger(value) && value >= 1 ? value : 3; };
+    const saveSettings = (): void => {
+        try {
+            localStorage.setItem("nhdw-slice-builder", JSON.stringify({
+                site: siteInput.value, id: idInput.value, titlePages: titlePagesInput.value,
+                enabled: enabledInput.checked, startPage: startNum.value, savePages: countNum.value,
+                chunkPages: chunkSelect.value,
+            }));
+        } catch (_) { /* storage unavailable (private mode / test harness): settings simply do not persist */ }
+    };
+    const loadSettings = (): void => {
+        try {
+            const raw = localStorage.getItem("nhdw-slice-builder");
+            if (!raw) return;
+            const saved = JSON.parse(raw) as Record<string, unknown>;
+            if (typeof saved.site === "string") siteInput.value = saved.site;
+            if (typeof saved.id === "string") idInput.value = saved.id;
+            if (typeof saved.titlePages === "string") titlePagesInput.value = saved.titlePages;
+            if (typeof saved.enabled === "boolean") enabledInput.checked = saved.enabled;
+            if (typeof saved.startPage === "string") { startNum.value = saved.startPage; startRange.value = saved.startPage; }
+            if (typeof saved.savePages === "string") { countNum.value = saved.savePages; countRange.value = saved.savePages; }
+            if (typeof saved.chunkPages === "string") chunkSelect.value = saved.chunkPages;
+        } catch (_) { /* ignore malformed saved settings */ }
+    };
+    const planNow = () => planSlicePack(siteInput.value, idInput.value, intValue(titlePagesInput),
+        { enabled: enabledInput.checked, startPage: clamped(intValue(startNum), 1), pageCount: clamped(intValue(countNum), 5) }, chunkPages());
+    const updatePlan = (): void => {
+        saveSettings();
+        planHint.className = "hint";
+        const titlePages = intValue(titlePagesInput);
+        if (siteInput.value.trim() === "" || idInput.value.trim() === "" || !Number.isInteger(titlePages) || titlePages < 1) {
+            planHint.textContent = "Fill in site, gallery id and title pages to preview the resolved pack range.";
+            return;
+        }
+        if (!enabledInput.checked) {
+            planHint.textContent = "Sample pack is off — no .pack files are written for this slice.";
+            return;
+        }
+        let plan: ReturnType<typeof planSlicePack>;
+        try {
+            plan = planNow();
+        } catch (error) {
+            planHint.className = "hint bad";
+            planHint.textContent = error instanceof Error ? error.message : String(error);
+            return;
+        }
+        if (!plan) {
+            planHint.textContent = "Start page is beyond this title — nothing would be saved. Lower the start page or fix the page count.";
+            return;
+        }
+        planHint.textContent = "Pages " + plan.range.startPage + "–" + plan.range.endPage + " of " + plan.range.titlePages + " · "
+            + (plan.complete ? "complete pack (full download)" : "partial pack") + " · " + plan.chunks.length
+            + " chunk file(s); first: " + plan.chunks[0].relPath;
+    };
+    const syncPair = (range: HTMLInputElement, num: HTMLInputElement, fallback: number): void => {
+        const value = String(clamped(Number.isInteger(intValue(num)) ? intValue(num) : intValue(range), fallback));
+        range.value = value; num.value = value;
+    };
+    for (const input of [siteInput, idInput, titlePagesInput]) input.addEventListener("input", updatePlan);
+    enabledInput.addEventListener("change", updatePlan);
+    chunkSelect.addEventListener("change", updatePlan);
+    startRange.addEventListener("input", () => { startNum.value = startRange.value; updatePlan(); });
+    countRange.addEventListener("input", () => { countNum.value = countRange.value; updatePlan(); });
+    startNum.addEventListener("input", () => { syncPair(startRange, startNum, 1); updatePlan(); });
+    countNum.addEventListener("input", () => { syncPair(countRange, countNum, 5); updatePlan(); });
+    filesInput.addEventListener("input", () => {
+        if (builtFiles.length > 0) { builtFiles = []; setStatus("Page selection changed — build the pack again."); }
+    });
+    $("sliceBuild").addEventListener("click", () => { void (async () => {
+        if (!enabledInput.checked) { setStatus("Sample pack is off — enable it to build .pack files.", true); return; }
+        let plan: ReturnType<typeof planSlicePack>;
+        try {
+            plan = planNow();
+        } catch (error) {
+            setStatus(error instanceof Error ? error.message : String(error), true);
+            return;
+        }
+        if (!plan) { setStatus("Nothing to build: no resolved range for this title (start page beyond the title?).", true); return; }
+        const selected = filesInput.files;
+        const count = selected ? selected.length : 0;
+        if (count !== plan.range.pageCount) {
+            setStatus("Selected " + count + " image(s); the resolved range needs " + plan.range.pageCount + " page(s) (" + plan.range.range + ").", true);
+            return;
+        }
+        setStatus("Building pack…");
+        try {
+            const blobs: Uint8Array[] = [];
+            for (const file of Array.from(selected as FileList)) blobs.push(new Uint8Array(await file.arrayBuffer()));
+            builtFiles = buildSlicePackFiles(plan.site, plan.id, blobs, plan.range, chunkPages());
+            for (const file of builtFiles) downloadBlob(file.blob, file.relPath);
+            downloadBlob(new Blob([buildAssetsLedgerLines(plan, builtFiles)], { type: "application/json" }), "assets-ledger.jsonl");
+            setStatus("Saved " + builtFiles.length + " chunk file(s) under samples/" + plan.site + "/ plus assets-ledger.jsonl.");
+        } catch (error) {
+            setStatus("Build failed: " + (error instanceof Error ? error.message : String(error)), true);
+        }
+    })(); });
+    $("slicePreviewBtn").addEventListener("click", () => {
+        if (builtFiles.length === 0) { setStatus("Build a pack first, then preview a page read back from its chunks.", true); return; }
+        const page = intValue($("slicePreviewPage") as HTMLInputElement);
+        const blob = Number.isInteger(page) ? readSlicePackPage(builtFiles, page) : null;
+        if (!blob) {
+            const first = builtFiles[0]; const last = builtFiles[builtFiles.length - 1];
+            setStatus("No built page " + page + " in this pack (pages " + first.startPage + "–" + last.endPage + ").", true);
+            return;
+        }
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+        previewUrl = URL.createObjectURL(blob);
+        previewImg.src = previewUrl; previewImg.hidden = false;
+        setStatus("Showing page " + page + " read back from the built chunks.");
+    });
+    loadSettings();
+    updatePlan();
 }
 
 function wireRail(): void {
@@ -3251,6 +3394,7 @@ function wireSettings(): void {
     wireRedraw();
     wireUpscale();
     wireSorter();
+    wireSliceBuilder();
     wireWebUiSettings("translator");
     wireWebUiSettings("librarian");
     // Data root (§7.1): choose / re-grant / back to browser storage.

@@ -43,6 +43,7 @@
         "src/library/sorterEndpoint.ts",
         "src/library/taxonomy.ts",
         "src/library/samplePack.ts",
+        "src/library/sliceHarvest.ts",
         "src/library/webUiApi.ts",
         "src/library/translatorJobs.ts",
         "src/library/librarianEndpoint.ts",

@@ -18,6 +18,7 @@
   <nav id="rail" aria-label="Library sections">
     <p class="eyebrow">NHDW · LIBRARY</p>
     <button type="button" data-section="browse" class="railButton active" aria-current="page">Browse</button>
+    <button type="button" data-section="sources" class="railButton" aria-current="false">Sources</button>
     <button type="button" data-section="translate" class="railButton" aria-current="false">Translate</button>
     <button type="button" data-section="bookmarks" class="railButton" aria-current="false">Bookmarks</button>
     <button type="button" data-section="history" class="railButton" aria-current="false">History</button>
@@ -65,6 +66,38 @@
         <span id="selectionInfo">Nothing selected.</span>
         <button id="translateSelection" type="button" class="secondary" disabled>Translate selected</button>
         <button id="sendQueue" type="button" disabled>Send to queue</button>
+      </div>
+    </section>
+
+    <section data-name="sources" hidden aria-labelledby="sourcesHeading">
+      <h1 id="sourcesHeading">Sources</h1>
+      <div class="translationPanel">
+        <h2>Slice Builder — sample pack</h2>
+        <p class="hint">Build the optional sample pack for one gallery: the download constrained by two sliders (start page + pages to save, 1–1000 each, clamped to the title's real length), stored as chunk files a few pages per load under <code>samples/&lt;site&gt;/&lt;shard&gt;/</code> plus an assets ledger. Max sliders on a title that fits = complete pack; anything else is a partial pack, read partially by Preview and the Librarian alike. Select the resolved range's page images in order below.</p>
+        <div class="translationFields">
+          <label for="sliceSite">Site <input id="sliceSite" type="text" placeholder="nhentai" autocomplete="off"></label>
+          <label for="sliceId">Gallery id <input id="sliceId" type="text" placeholder="366224" autocomplete="off"></label>
+          <label for="slicePageCount">Title pages <input id="slicePageCount" type="number" min="1" step="1" placeholder="20"></label>
+          <label class="check" for="slicePackEnabled"><input id="slicePackEnabled" type="checkbox"> Sample pack enabled</label>
+        </div>
+        <div class="translationFields">
+          <label for="sliceStart">Start page <input id="sliceStart" type="range" min="1" max="1000" step="1" value="1"> <input id="sliceStartNum" type="number" min="1" max="1000" step="1" value="1"></label>
+          <label for="sliceCount">Pages to save <input id="sliceCount" type="range" min="1" max="1000" step="1" value="5"> <input id="sliceCountNum" type="number" min="1" max="1000" step="1" value="5"></label>
+          <label for="sliceChunkPages">Pages per chunk file
+            <select id="sliceChunkPages"><option value="1">1 (one page per file)</option><option value="3" selected>3 (default)</option><option value="5">5</option></select>
+          </label>
+        </div>
+        <p id="slicePlan" class="hint" role="status" aria-live="polite">Fill in site, gallery id and title pages to preview the resolved pack range.</p>
+        <div class="translationFields">
+          <label for="sliceFiles">Page images (in page order) <input id="sliceFiles" type="file" accept="image/*" multiple></label>
+          <button id="sliceBuild" type="button">Build .pack files + ledger</button>
+        </div>
+        <p id="sliceStatus" class="hint" role="status" aria-live="polite"></p>
+        <div class="translationFields">
+          <label for="slicePreviewPage">Preview built page <input id="slicePreviewPage" type="number" min="1" step="1" placeholder="1"></label>
+          <button id="slicePreviewBtn" type="button" class="secondary">Show page</button>
+        </div>
+        <p><img id="slicePreviewImg" alt="Slice pack page preview" hidden></p>
       </div>
     </section>
 

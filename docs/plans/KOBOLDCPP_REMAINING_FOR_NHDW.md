@@ -130,7 +130,7 @@ first) · **later** (large, sequenced) · **operator** (verification, not code).
 10. **Phase 7 remainder / Phase 8 / 11 / 12b** (existing nh-dw plan §6–7):
     multi-volume mostly shipped (`volumeManager.ts`); Phase 8 sample-pack
     core landed (`samplePack.ts`: slider resolver + chunk codec/reader +
-    tests) — pack file IO and Slice Builder sliders remain, and still gate
+    tests) + pack IO landed (`sliceHarvest.ts` chunk plan/build, assets ledger, slice meta, Sources Slice Builder panel) — slice harvest rows/thumbs, Sources list management, and the `multisrc` engine remain, and still gate
     the Task sample stage + P1 `.pack` validation; `visual-tags/` reader/writer
     acceptance in `library.html` rides on Phase 10; C# `Nhdw.Desktop`
     (Phase 11) and Hitomi 12b dispatch are desktop-track work.
